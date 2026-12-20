@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>周末出发前 · 离线备忘</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, "Microsoft YaHei", sans-serif; color: #10251f; background: #f4f3eb; }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; min-width: 0; }
+    main { width: min(100%, 56rem); margin-inline: auto; padding: clamp(1.25rem, 5vw, 4rem); }
+    .eyebrow { display: flex; align-items: center; gap: .6rem; font-size: .78rem; font-weight: 750; letter-spacing: .15em; }
+    .marker { width: .72rem; height: .72rem; border-radius: 50%; background: #407c5d; box-shadow: 0 0 0 .22rem #c9dfcc; margin: .25rem; }
+    h1 { margin: .55rem 0 .35rem; font-size: clamp(2.1rem, 7.5vw, 4rem); line-height: 1.1; letter-spacing: -.045em; }
+    header p { color: #46554b; line-height: 1.65; margin: .9rem 0 1.6rem; }
+    .workspace { display: grid; gap: .85rem; grid-template-columns: minmax(0,1.1fr) minmax(0,.9fr); align-items: stretch; }
+    .paper { min-width: 0; border-radius: 1.25rem; padding: clamp(1.15rem, 4vw, 1.8rem); border: 1px solid #daddd3; background: #fff; }
+    .paper h2 { margin: .5rem 0 .95rem; font-size: 1.2rem; }
+    .tag { background: #e5eadc; color: #315343; border-radius: 999px; display: inline-block; padding: .32rem .58rem; font-weight: 700; font-size: .72rem; }
+    .saved { background: #12362a; color: #f6f6ea; border-color: #12362a; }
+    .saved .tag { color: #ddf0d9; background: #264c3d; }
+    .saved p { font-size: clamp(1.15rem, 4vw, 1.65rem); line-height: 1.45; font-weight: 730; overflow-wrap: anywhere; margin-bottom: .5rem; }
+    .saved small { display: block; color: #b5d3bf; margin-top: .6rem; line-height: 1.5; }
+    label { display: block; font-size: .9rem; font-weight: 720; }
+    input { display: block; width: 100%; margin: .55rem 0 .8rem; border: 1px solid #95a496; border-radius: .55rem; padding: .65rem; min-height: 2.75rem; font: inherit; color: #10251f; }
+    .actions { display: flex; flex-wrap: wrap; gap: .45rem .65rem; }
+    button { cursor: pointer; border: 1px solid #163b2d; border-radius: .55rem; padding: .65rem .85rem; min-height: 2.75rem; font: inherit; font-weight: 720; }
+    #save-note { background: #163b2d; color: #fff; }
+    #reset-note { background: #f7f9f6; color: #173c30; }
+    button:focus-visible, input:focus-visible { outline: 3px solid #2c8055; outline-offset: 3px; }
+    #status { color: #46554b; margin: .8rem 0 0; min-height: 1.4rem; font-size: .86rem; overflow-wrap: anywhere; }
+    footer { color: #46554b; margin-top: 1rem; line-height: 1.65; font-size: .8rem; }
+    @media (max-width: 42rem) { .workspace { grid-template-columns: minmax(0, 1fr); } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="eyebrow"><span class="marker" aria-hidden="true"></span> 行程笔记 / 01</div>
+      <h1 data-testid="note-title">周末出发前</h1>
+      <p>留一个集合点给下一次打开页面的自己。</p>
+    </header>
+    <div class="workspace">
+      <section class="paper" aria-labelledby="editor-title">
+        <span class="tag">编辑</span>
+        <h2 id="editor-title">约个碰头的地方</h2>
+        <div class="note-editor">
+          <label for="meeting-input">时间和集合地点</label>
+          <input id="meeting-input" data-testid="meeting-input" maxlength="80" autocomplete="off" aria-required="true">
+          <div class="actions">
+            <button type="button" id="save-note" data-testid="save-note">保存集合点</button>
+            <button type="button" id="reset-note" data-testid="reset-note">恢复默认</button>
+          </div>
+          <p id="status" data-testid="note-status" role="status">随时可以调整。</p>
+        </div>
+      </section>
+      <section class="paper saved" aria-labelledby="display-title">
+        <span class="tag">当前记录</span>
+        <h2 id="display-title">集合点</h2>
+        <p id="meeting-display" data-testid="meeting-display">08:15 火车站北广场</p>
+        <small>记录存在浏览器，不会发送到服务器。</small>
+      </section>
+    </div>
+    <footer>ShipReady 离线验收示例 · 无外部字体、图片、脚本或网络请求。</footer>
+  </main>
+  <script>
+    (() => {
+      const key = 'shipready-packing-note-v1';
+      const initial = '08:15 火车站北广场';
+      const input = document.getElementById('meeting-input');
+      const display = document.getElementById('meeting-display');
+      const status = document.getElementById('status');
+      const show = (text) => {
+        // Render note labels as text, never as page markup.
+        display.textContent = text;
+        input.value = text;
+      };
+      try {
+        show(localStorage.getItem(key) || initial);
+      } catch (error) {
+        show(initial);
+        status.textContent = '此浏览器未提供本地存储。';
+      }
+      const save = () => {
+        const next = input.value.trim();
+        if (!next || next.length > 80) {
+          status.textContent = '请填写 1 至 80 个字符。';
+          return;
+        }
+        try {
+          // Intentional example regression: updating the UI does not persist the note.
+          show(next);
+          status.textContent = '已保存集合点。';
+        } catch (error) {
+          status.textContent = '保存失败：此浏览器未提供本地存储。';
+        }
+      };
+      document.getElementById('save-note').addEventListener('click', save);
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && !event.isComposing) {
+          event.preventDefault();
+          save();
+        }
+      });
+      document.getElementById('reset-note').addEventListener('click', () => {
+        try {
+          localStorage.removeItem(key);
+          show(initial);
+          status.textContent = '已恢复默认集合点。';
+        } catch (error) {
+          status.textContent = '恢复失败：此浏览器未提供本地存储。';
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

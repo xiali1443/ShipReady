@@ -9,8 +9,10 @@ Run locally, not as a public multi-tenant service.
 | GET | `/api/health` | `status`, API `version`, `fixture_ids`, `live_configured`. Readiness does not validate the provider remotely. |
 | GET | `/api/projects?limit=100&offset=0` | Locally stored project metadata, newest first; no HTML or checks. |
 | POST | `/api/projects` | 201 and metadata only; see the single-file snapshot contract below. |
-| GET | `/api/projects/{id}` | Metadata only for one local project. |
-| POST | `/api/projects/{id}/runs` | 202 and standard queued run. Empty body or `{}`; model mode is always `mock`. |
+| GET | `/api/projects/{id}` | Latest metadata only for one local project. |
+| GET | `/api/projects/{id}/revisions` | Revision metadata array for one project, latest first. |
+| POST | `/api/projects/{id}/revisions` | 201 and new revision metadata. Requires `html`, `checks`, and the current `base_revision`. |
+| POST | `/api/projects/{id}/runs` | 202 and standard queued run. Empty body or `{}` to run the latest; `{"revision":"<hash>"}` to run an exact revision. Model mode is always `mock`. |
 | POST | `/api/runs` | 202 and queued run. Fields: `fixture` is `good` or `faulty`; `model_mode` is `mock` (default) or `live`. Unknown fields are rejected. 429 if the in-process queue is full. |
 | GET | `/api/runs?limit=100&offset=0` | Plain array of runs, newest first. |
 | GET | `/api/runs/{id}` | Persisted run record including cases and events. |
@@ -44,7 +46,7 @@ HTTP links while the workbench is running, not embedded in the HTML export.
 
 Run status progresses QUEUED → RUNNING → a terminal state: PASS, FAIL, PARTIAL,
 BLOCKED, UNVERIFIED, CANCELLED. Unknown runs return 404. Model mode indicates
-how planning was requested; it is not evidence by itself.
+whether model advice was requested; it is not evidence by itself.
 
 The SSE payload uses default message frames:
 
@@ -58,7 +60,7 @@ default reconnection behavior. The server also closes the stream. For a
 non-streaming implementation, poll the detail endpoint until terminal.
 
 
-## Run comparisons (v0.2)
+## Run comparisons
 
 Comparison uses saved functional results, not another browser or model run.
 It does not update either saved report. Before comparing a case, ShipReady
@@ -74,8 +76,19 @@ does not by itself make stable requirements incomparable: comparing two
 software revisions is precisely the intended workflow. A revision hash is not
 a signature or proof of the test's functional correctness.
 
+For two revisions of a single imported project, a matching case ID is not
+enough. Both runs also need verified evidence and the same saved definition
+digest for that case. A changed check type, test ID, expected text, or input
+value makes the case incomparable (`RULE_DEFINITION_CHANGED`); added or
+removed cases are `CASE_MISSING`. A display title or case order change alone
+does not change the check definition. Historical imported runs that lack
+definition digests can still compare within the same revision under the prior
+rules; to compare such a run against a different revision, first re-run its
+exact historical snapshot. Missing definition proof is
+`RULE_DEFINITION_UNKNOWN`. Importing the same content as a different project
+does not create shared lineage.
 
-## Local HTML project snapshots (v0.3)
+## Local HTML projects and snapshots
 
 This version can import a **single UTF-8 HTML file you own** and a
 declarative list of functional acceptance checks. It cannot import a repository,
@@ -121,27 +134,42 @@ Send `application/json` with no query-string options:
 | `fill_click_reload_text` | `input_test_id`, `value`, `action_test_id`, `test_id`, `expected` |
 | `no_overflow` | none |
 
-Project responses have exactly `id`, `name`, `revision`, `checks_count`,
-and `created_at`. IDs are generated lowercase hexadecimal; the revision is a
-SHA-256 of the canonical HTML/check snapshot. Neither the source nor the
-raw check list is returned by the registration/list/detail endpoints. Snapshots
-are private local files under `SHIPREADY_DATA_DIR/projects` (by default
-`var/shipready/projects`). They are not committed, uploaded, or edited in
-place by the API. The registry holds up to 200 local snapshots. Keep test data
-synthetic and do not put production credentials in HTML or acceptance checks.
-Run evidence and reports may contain text displayed or checked in the fixture.
+Project registration, listing, and detail responses have exactly `id`, `name`,
+`revision`, `checks_count`, and `created_at`. IDs are generated lowercase
+hexadecimal; the revision is a lowercase SHA-256 of the canonical HTML/check
+snapshot. Revision history and creation responses add `parent_revision`,
+which is `null` for the original snapshot and the previous revision digest
+otherwise. The project ID and name do not change. Project endpoints do not
+return raw HTML or the check list.
 
-Start a run through `POST /api/projects/{id}/runs` without parameters. Use
-the normal run/event/report endpoints afterward. The run identifies its fixture
-as `project:<id>`; once complete, its metadata identifies the project revision.
-Only two runs from the **same imported project ID** may be compared. Registering
-another snapshot creates a new project ID, even if its content is identical.
-Cross-project comparison and comparison of imported versus bundled runs are
-not supported. Existing bundled fixtures retain their normal comparison
-behavior.
+To add a revision, fetch the latest digest from `GET /api/projects/{id}`, then
+send `POST /api/projects/{id}/revisions` with `{"base_revision":"<current hash>",
+"html":"<!doctype html>…","checks":[…]}`. The HTML and checks follow the same
+limits as registration. A stale base, duplicate digest within the project, or
+full revision history returns 409 without overwriting a revision. On a stale
+base, reload the history and check the intervening update before submitting
+again. To re-run old content, pass its digest to the run endpoint instead of
+re-uploading it.
+
+Snapshots remain private local files under `SHIPREADY_DATA_DIR/projects` (by
+default `var/shipready/projects`). The registry holds up to 200 projects and up
+to 20 snapshots per project including the original. Existing v0.3 snapshots
+become original revisions; new versions do not edit their content or earlier
+run reports. Keep test data synthetic and do not put credentials in HTML or
+checks. Run evidence and reports may contain text displayed or checked in the
+fixture.
+
+Run an exact snapshot or the latest with `POST /api/projects/{id}/runs`. This
+endpoint accepts no other options or query parameters. Use the normal
+run/event/report endpoints afterward. The run identifies its fixture as
+`project:<id>`; completed metadata identifies the revision. Only runs from the
+**same imported project ID** may compare. Cross-project and imported versus
+bundled runs are not supported, even when content is identical. Bundled
+fixtures retain their normal comparison behavior.
 
 Registration returns 422 for invalid fields/JSON, 413 for an oversized HTTP
 body, 415 for an unsupported upload media type and 409 if the registry is full.
-A project run returns 404 for unknown projects, 409 if its stored snapshot
-cannot be verified, or 422 for nonempty run options. Inspect the terminal run
-status and actual evidence before claiming passing functional acceptance.
+Revision creation also uses these input-validation statuses. A project run
+returns 404 for an unknown project or revision, 409 if its stored snapshot
+cannot be verified, or 422 for unsupported options or an invalid revision
+format. Inspect the terminal status and evidence before claiming acceptance.

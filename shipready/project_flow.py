@@ -87,6 +87,8 @@ def _requirement_id(project_id: str, case_id: str) -> str:
 
 
 def _rule_digest(check: dict) -> str:
+    # This schema identifies executable check semantics, not display metadata.
+    # Bump it if a check type's meaning changes even with the same field values.
     definition = {
         key: value
         for key, value in check.items()
@@ -254,4 +256,8 @@ async def run_project_verification(
         "model_mode": "mock",
         "fixture_revision": revision,
         "requirement_refs": references,
+        "project_check_digests": [
+            {"case_id": check["id"], "sha256": _rule_digest(check)}
+            for check in snapshot["checks"]
+        ],
     }

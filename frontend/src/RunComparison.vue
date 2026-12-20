@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
-import { api, artifactHref, comparisonHref, isProjectFixture } from './api'
-import type { ComparedCase, ComparisonCategory, Run, RunComparison } from './api'
+import { api, artifactHref, comparisonHref, isProjectFixture, runProjectRevision } from './api'
+import type { ComparedCase, ComparisonCategory, ProjectRevision, Run, RunComparison } from './api'
 
-const props = defineProps<{ run: Run; runs: Run[]; projectName?: string }>()
+const props = defineProps<{ run: Run; runs: Run[]; projectName?: string; projectRevisions?: ProjectRevision[] }>()
 const emit = defineEmits<{ selectCase: [id: string] }>()
 const baselineId = ref('')
 const comparison = ref<RunComparison>()
@@ -44,7 +44,8 @@ const options = computed(() => {
   const currentIndex = props.runs.findIndex(item => item.id === props.run.id)
   return props.runs.filter((item, idx) => {
     if (item.id === props.run.id || !terminal.has(item.status.toUpperCase())) return false
-    if (isProjectFixture(props.run.fixture) ? props.run.fixture !== item.fixture : isProjectFixture(item.fixture)) return false
+    if (isProjectFixture(props.run.fixture)) return props.run.fixture === item.fixture
+    if (isProjectFixture(item.fixture)) return false
     const prior = Date.parse(item.created_at)
     return Number.isFinite(point) && Number.isFinite(prior) && prior !== point
       ? prior < point
@@ -53,6 +54,8 @@ const options = computed(() => {
 })
 
 const actualBaseline = computed(() => props.runs.find(item => item.id === comparison.value?.baseline_id))
+const baselineRevision = computed(() => comparison.value?.metadata?.baseline_project_revision || runProjectRevision(actualBaseline.value))
+const currentRevision = computed(() => comparison.value?.metadata?.current_project_revision || runProjectRevision(props.run))
 const shown = computed(() => !comparison.value ? [] : comparison.value.cases.filter(c => !filter.value || c.category === filter.value))
 const card = computed(() => shown.value.find(c => c.id === selected.value) ?? shown.value[0])
 const summaryTone = computed(() => comparison.value?.status === 'COMPARED' ? 'pass' : 'warn')
@@ -94,7 +97,20 @@ function clear() {
 }
 function reset() {
   clear()
-  baselineId.value = options.value.find(item => item.fixture === props.run.fixture)?.id ?? options.value[0]?.id ?? ''
+  if (!isProjectFixture(props.run.fixture)) {
+    baselineId.value = options.value.find(item => item.fixture === props.run.fixture)?.id ?? options.value[0]?.id ?? ''
+    return
+  }
+  const revision = runProjectRevision(props.run)
+  const chain = props.projectRevisions ?? []
+  const position = chain.findIndex(item => item.revision === revision)
+  // Prefer the closest tested ancestor; a rerun of that ancestor can have a later timestamp.
+  const fromAncestor = position >= 0
+    ? chain.slice(position + 1).map(item => options.value.find(candidate => runProjectRevision(candidate) === item.revision)).find(Boolean)
+    : undefined
+  const previousSame = options.value.find(item => runProjectRevision(item) === revision
+    && Date.parse(item.created_at) < Date.parse(props.run.created_at))
+  baselineId.value = fromAncestor?.id ?? previousSame?.id ?? ''
 }
 
 async function compare() {
@@ -149,8 +165,9 @@ onUnmounted(() => pending?.abort())
         <div>
           <label for="comparison-baseline">选择基准运行</label>
           <select id="comparison-baseline" v-model="baselineId" class="compare-select">
+            <option v-if="isProjectFixture(run.fixture) && !baselineId" value="" disabled>选择同一项目的运行记录</option>
             <option v-for="item in options" :key="item.id" :value="item.id">
-              {{ fixtureName(item.fixture) }} · {{ time(item.created_at) }} · {{ statusName(item.status) }} · {{ item.id.slice(0,8) }}
+              {{ isProjectFixture(item.fixture) ? '版本 ' + (runProjectRevision(item).slice(0, 12) || '未记录') : fixtureName(item.fixture) }} · {{ time(item.created_at) }} · {{ statusName(item.status) }} · {{ item.id.slice(0,8) }}
             </option>
           </select>
         </div>
@@ -158,16 +175,19 @@ onUnmounted(() => pending?.abort())
           <Icon name="layers" :size="14"/> {{ busy ? '比较中…' : '开始比较' }}
         </button>
       </form>
-      <div v-else class="comparison-note missing"><Icon name="history" :size="17"/><span>{{ isProjectFixture(run.fixture) ? '当前项目还没有更早的已结束运行。只能比较同一项目的历史记录。' : '还没有更早的内置样例运行。完成第二次验收后即可对比。' }}</span></div>
+      <div v-else class="comparison-note missing"><Icon name="history" :size="17"/><span>{{ isProjectFixture(run.fixture) ? '当前项目还没有另一条已结束的运行。只能比较同一项目的历史记录。' : '还没有更早的内置样例运行。完成第二次验收后即可对比。' }}</span></div>
       <p v-if="busy" class="aside-empty" role="status">正在读取两个运行的实际记录…</p>
       <p v-else-if="error" class="error-inline" role="alert">{{ error }}</p>
-      <p v-else-if="options.length && !comparison" class="aside-empty">选择相同样例的历史运行通常更容易复核。验收规则或证据不一致时，结果不会被算作回归或修复。</p>
+      <p v-else-if="options.length && !comparison" class="aside-empty">{{ isProjectFixture(run.fixture) ? '选定一个基准运行。规则变更或证据不足的项目不会算作回归或修复。' : '选择相同样例的历史运行通常更容易复核。验收规则或证据不一致时，结果不会被算作回归或修复。' }}</p>
 
       <template v-if="comparison">
         <div class="comparison-meta">
-          <span>基准 <strong>{{ actualBaseline ? fixtureName(actualBaseline.fixture) : '历史运行' }}</strong> <code>{{ comparison.baseline_id.slice(0,8) }}</code></span>
+          <span>基准 <strong>{{ actualBaseline ? fixtureName(actualBaseline.fixture) : '历史运行' }}</strong> <code v-if="baselineRevision" :title="baselineRevision">版本 {{ baselineRevision.slice(0,12) }} · </code><code>运行 {{ comparison.baseline_id.slice(0,8) }}</code></span>
           <Icon name="chevron" :size="14"/>
-          <span>当前 <strong>{{ fixtureName(run.fixture) }}</strong> <code>{{ comparison.current_id.slice(0,8) }}</code></span>
+          <span>当前 <strong>{{ fixtureName(run.fixture) }}</strong> <code v-if="currentRevision" :title="currentRevision">版本 {{ currentRevision.slice(0,12) }} · </code><code>运行 {{ comparison.current_id.slice(0,8) }}</code></span>
+        </div>
+        <div v-if="comparison.metadata?.cross_project_revisions" class="comparison-note missing">
+          <Icon name="info" :size="17"/><span>正在比较同一项目的两个快照。只有规则保持一致且证据可靠的检查，才参与回归和修复统计。</span>
         </div>
         <div v-if="comparison.metadata?.mixed_model_modes" class="comparison-note">
           <Icon name="info" :size="17"/><span>两次运行的模型模式不同。此处只比较功能验收，不对模型表现作结论。</span>

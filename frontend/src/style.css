@@ -358,6 +358,7 @@ legend { font-size: 11px; color: var(--secondary); margin: 0 0 6px; padding: 0; 
 .project-row:hover { background: #1a222a; }
 .rail-divider { border-bottom: 1px solid var(--border-soft); margin: 9px 3px; }
 .project-home h1 { overflow-wrap: anywhere; }
+.home.project-home { margin-top: clamp(10px, 3vh, 24px); }
 .project-home-details { display: flex; gap: 5px 12px; flex-wrap: wrap; margin: 12px 0 17px; color: var(--secondary); font-size: 11px; }
 .project-home-details > span { display: inline-flex; gap: 4px; align-items: center; padding: 3px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel); }
 .project-home-details .icon { color: var(--mint-2); }
@@ -386,6 +387,24 @@ legend { font-size: 11px; color: var(--secondary); margin: 0 0 6px; padding: 0; 
 .manifest-example summary { cursor: pointer; }
 .manifest-example summary .icon { color: var(--mint-2); }
 .manifest-example pre { max-height: 130px; overflow: auto; color: var(--mint); background: #11161e; border: 1px solid var(--border); border-radius: 4px; padding: 6px; }
+.revision-panel .surface-head { gap: 8px; }
+.revision-panel .surface-title { flex: 1; }
+.revision-panel .subtle-label { margin: 0; }
+.revision-refresh { width: 28px; height: 27px; min-height: 27px; }
+.revision-add { min-height: 29px; padding: 3px 7px; font-size: 11px; }
+.revision-panel-body {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px 12px; align-items: end; padding: 8px 13px 10px;
+}
+.revision-select-field { min-width: 0; }
+.revision-select-field label { display: block; color: var(--secondary); font-size: 11px; margin-bottom: 4px; }
+.revision-selection { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; font-size: 11px; color: var(--muted); min-height: 34px; }
+.revision-message { grid-column: 1 / -1; margin: 0; }
+.run-revision, .revision-base { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; font-size: 11px; color: var(--secondary); }
+.run-revision { margin: 0 0 7px; }
+.run-revision code, .revision-base code { color: var(--mint); }
+.revision-base { margin: 9px 0; overflow-wrap: anywhere; }
+.revision-base strong { color: var(--ink); }
+.project-dialog .dialog-actions { flex-wrap: wrap; }
 @media (max-width: 570px) {
   .rail-divider { margin: 4px 0; }
   .project-nav { display: flex; flex-wrap: nowrap; max-height: none; overflow-x: auto; margin-top: 1px; }
@@ -393,6 +412,8 @@ legend { font-size: 11px; color: var(--secondary); margin: 0 0 6px; padding: 0; 
   .top-actions .import-trigger { min-height: 32px; padding: 3px 4px; gap: 3px; font-size: 10px; }
   .top-actions .import-trigger .icon { width: 12px; height: 12px; }
   .project-files { grid-template-columns: 1fr; }
+  .revision-panel-body { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .revision-selection { min-height: 0; }
 }
 @media (max-width: 390px) {
   .connection { display: none; }

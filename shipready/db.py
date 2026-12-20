@@ -113,11 +113,14 @@ class RunStore:
             (run_id, _dumps(safe)),
         )
 
-    def create(self, run_id: str, fixture: str, model_mode: str) -> None:
+    def create(
+        self, run_id: str, fixture: str, model_mode: str, *, metadata: dict[str, Any] | None = None,
+    ) -> None:
         with self._open() as con:
             con.execute(
-                "INSERT INTO runs(id, fixture, model_mode, status, created_at) VALUES(?, ?, ?, 'QUEUED', ?)",
-                (run_id, fixture, model_mode, utc_now()),
+                """INSERT INTO runs(id, fixture, model_mode, status, created_at, metadata_json)
+                   VALUES(?, ?, ?, 'QUEUED', ?, ?)""",
+                (run_id, fixture, model_mode, utc_now(), _dumps(metadata or {})),
             )
             self._event(con, run_id, {"type": "run.queued", "message": "Run queued.", "status": "QUEUED"})
 
@@ -151,9 +154,9 @@ class RunStore:
             raise ValueError("finish() requires a terminal status")
         with self._open() as con:
             result = con.execute(
-                """UPDATE runs SET status=?, finished_at=?, cases_json=?, metadata_json=?
+                """UPDATE runs SET status=?, finished_at=?, cases_json=?, metadata_json=COALESCE(?, metadata_json)
                    WHERE id=? AND status IN ('QUEUED','RUNNING')""",
-                (status, utc_now(), _dumps(cases), _dumps(metadata or {}), run_id),
+                (status, utc_now(), _dumps(cases), _dumps(metadata) if metadata is not None else None, run_id),
             )
             if not result.rowcount:
                 return False

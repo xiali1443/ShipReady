@@ -19,8 +19,11 @@ from .db import utc_now
 MAX_HTML_BYTES = 256 * 1024
 MAX_PAYLOAD_BYTES = 2 * 1024 * 1024
 MAX_PROJECTS = 200
+MAX_PROJECT_REVISIONS = 20  # includes the original, never silently evict a snapshot
 PROJECT_ID = re.compile(r"[0-9a-f]{32}\Z")
 REVISION = re.compile(r"[0-9a-f]{64}\Z")
+RevisionId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$", min_length=64, max_length=64)]
+_METADATA_KEYS = ("id", "name", "revision", "checks_count", "created_at")
 PORTABLE_ID = r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
 Identifier = Annotated[str, StringConstraints(pattern=PORTABLE_ID, min_length=1, max_length=64)]
 CaseId = Annotated[
@@ -44,6 +47,14 @@ class ProjectSnapshotError(ValueError):
 
 class ProjectLimitError(ValueError):
     """The local project registry is at capacity."""
+
+
+class ProjectRevisionConflict(ValueError):
+    """The new version cannot extend the current immutable lineage."""
+
+
+class ProjectWriteError(ProjectSnapshotError):
+    """Could not persist a local project snapshot."""
 
 
 class ProjectCheck(BaseModel):
@@ -87,18 +98,11 @@ class ProjectCheck(BaseModel):
         return self
 
 
-class CreateProject(BaseModel):
+class ProjectPayload(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
     html: str = Field(min_length=1, max_length=MAX_HTML_BYTES)
     checks: list[ProjectCheck] = Field(min_length=1, max_length=12)
-
-    @field_validator("name")
-    @classmethod
-    def require_name_text(cls, value: str) -> str:
-        _check_unicode(value)
-        return value
 
     @field_validator("html")
     @classmethod
@@ -116,6 +120,20 @@ class CreateProject(BaseModel):
         if len({item.id.casefold() for item in value}) != len(value):
             raise ValueError("Check IDs must be unique within a project, ignoring case")
         return value
+
+
+class CreateProject(ProjectPayload):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+    @field_validator("name")
+    @classmethod
+    def require_name_text(cls, value: str) -> str:
+        _check_unicode(value)
+        return value
+
+
+class AddProjectRevision(ProjectPayload):
+    base_revision: RevisionId
 
 
 def _check_unicode(value: str) -> int:
@@ -143,7 +161,7 @@ def _write_private(path: Path, value: dict[str, Any]) -> None:
 
 def _read_private(path: Path, limit: int) -> dict[str, Any]:
     try:
-        if path.is_symlink():
+        if path.is_symlink() or not path.is_file():
             raise ValueError
         with path.open("rb") as stream:
             payload = stream.read(limit + 1)
@@ -198,19 +216,96 @@ class ProjectStore:
                 shutil.rmtree(staging, ignore_errors=True)
         return meta
 
-    def metadata(self, project_id: str) -> dict[str, Any] | None:
-        directory = self._directory(project_id)
-        if directory is None:
-            return None
+    @staticmethod
+    def _metadata(directory: Path, project_id: str, parent: str | None) -> dict[str, Any]:
         data = _read_private(directory / "project.json", 8192)
         if (
             data.get("id") != project_id or not isinstance(data.get("name"), str)
             or not isinstance(data.get("revision"), str) or not REVISION.fullmatch(data["revision"])
             or type(data.get("checks_count")) is not int or not 1 <= data["checks_count"] <= 12
             or not isinstance(data.get("created_at"), str)
+            or data.get("parent_revision") != parent
         ):
             raise ProjectSnapshotError("The local project metadata is invalid.")
-        return {key: data[key] for key in ("id", "name", "revision", "checks_count", "created_at")}
+        return {**{key: data[key] for key in _METADATA_KEYS}, "parent_revision": parent}
+
+    def _lineage(self, project_id: str) -> list[tuple[dict[str, Any], Path]]:
+        directory = self._directory(project_id)
+        if directory is None:
+            return []
+        root = self._metadata(directory, project_id, None)
+        history = [(root, directory)]
+        seen = {root["revision"]}
+        revisions = directory / "revisions"
+        if revisions.is_symlink() or (revisions.exists() and not revisions.is_dir()):
+            raise ProjectSnapshotError("The local project revision directory is invalid.")
+        # Read a complete prefix even while another process appends: a child becomes
+        # visible only when its fully written directory is installed.
+        while True:
+            parent = history[-1][0]["revision"]
+            child = revisions / parent
+            if child.is_symlink():
+                raise ProjectSnapshotError("The local project revision metadata is invalid.")
+            if not child.exists():
+                return history
+            if not child.is_dir() or len(history) >= MAX_PROJECT_REVISIONS:
+                raise ProjectSnapshotError("The local project revision lineage is invalid.")
+            metadata = self._metadata(child, project_id, parent)
+            if metadata["revision"] in seen or metadata["name"] != root["name"]:
+                raise ProjectSnapshotError("The local project revision lineage is invalid.")
+            seen.add(metadata["revision"])
+            history.append((metadata, child))
+
+    def history(self, project_id: str) -> list[dict[str, Any]] | None:
+        history = self._lineage(project_id)
+        return [metadata for metadata, _ in reversed(history)] if history else None
+
+    def metadata(self, project_id: str) -> dict[str, Any] | None:
+        history = self._lineage(project_id)
+        if not history:
+            return None
+        latest = history[-1][0]
+        return {key: latest[key] for key in _METADATA_KEYS}
+
+    def add_revision(self, project_id: str, definition: AddProjectRevision) -> dict[str, Any] | None:
+        history = self._lineage(project_id)
+        if not history:
+            return None
+        previous, previous_directory = history[-1]
+        if previous["revision"] != definition.base_revision:
+            raise ProjectRevisionConflict("The project has a newer revision. Refresh and try again.")
+        checks = [item.model_dump(exclude_none=True) for item in definition.checks]
+        revision = _revision(definition.html, checks)
+        if any(metadata["revision"] == revision for metadata, _ in history):
+            raise ProjectRevisionConflict("This HTML and checklist already exist in the project. Rerun the existing revision.")
+        if len(history) >= MAX_PROJECT_REVISIONS:
+            raise ProjectRevisionConflict("The project revision limit is reached. Existing snapshots were kept.")
+        self._snapshot(previous, previous_directory)
+        metadata = {
+            "id": project_id, "name": previous["name"], "revision": revision,
+            "checks_count": len(checks), "created_at": utc_now(), "parent_revision": definition.base_revision,
+        }
+        revisions = history[0][1] / "revisions"
+        target = revisions / definition.base_revision
+        staging = None
+        try:
+            revisions.mkdir(exist_ok=True, mode=0o700)
+            if revisions.is_symlink():
+                raise ProjectSnapshotError("The local project revision directory is invalid.")
+            staging = Path(tempfile.mkdtemp(prefix=".append-", dir=revisions))
+            _write_private(staging / "project.json", metadata)
+            _write_private(staging / "snapshot.json", {"html": definition.html, "checks": checks})
+            # Each parent has exactly one child slot. A competing append first
+            # fills this directory; rename cannot replace that nonempty directory.
+            staging.rename(target)
+        except OSError as exc:
+            if target.is_dir() and not target.is_symlink():
+                raise ProjectRevisionConflict("The project has a newer revision. Refresh and try again.") from None
+            raise ProjectWriteError("Could not save the local project revision.") from exc
+        finally:
+            if staging is not None and staging.is_dir():
+                shutil.rmtree(staging, ignore_errors=True)
+        return metadata
 
     def list(self, limit: int, offset: int) -> list[dict[str, Any]]:
         items = []
@@ -224,11 +319,22 @@ class ProjectStore:
         items.sort(key=lambda row: (row["created_at"], row["id"]), reverse=True)
         return items[offset:offset + limit]
 
-    def snapshot(self, project_id: str) -> dict[str, Any] | None:
-        meta = self.metadata(project_id)
-        if meta is None:
+    def snapshot(self, project_id: str, revision: str | None = None) -> dict[str, Any] | None:
+        history = self._lineage(project_id)
+        if not history:
             return None
-        data = _read_private(self.root / project_id / "snapshot.json", MAX_PAYLOAD_BYTES)
+        if revision is None:
+            meta, directory = history[-1]
+        else:
+            match = next((item for item in history if item[0]["revision"] == revision), None)
+            if match is None:
+                return None
+            meta, directory = match
+        return self._snapshot(meta, directory)
+
+    @staticmethod
+    def _snapshot(meta: dict[str, Any], directory: Path) -> dict[str, Any]:
+        data = _read_private(directory / "snapshot.json", MAX_PAYLOAD_BYTES)
         # Validate again after persistence; never run an edited local snapshot with
         # the old revision label.
         try:

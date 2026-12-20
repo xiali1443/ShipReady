@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import RunComparison from './RunComparison.vue'
 import ProjectImportDialog from './ProjectImportDialog.vue'
-import { api, artifactHref, base, isProjectFixture, projectHref, projectIdFromFixture } from './api'
-import type { EvidenceEvent, Fixture, Health, ImportedProject, ModelMode, Run, RunFixture, VerificationCase } from './api'
+import { api, ApiError, artifactHref, base, isProjectFixture, projectHref, projectIdFromFixture, projectRevisionsHref, runProjectRevision } from './api'
+import type { EvidenceEvent, Fixture, Health, ImportedProject, ModelMode, ProjectRevision, Run, RunFixture, VerificationCase } from './api'
 
 const runs = ref<Run[]>([])
 const projects = ref<ImportedProject[]>([])
@@ -12,10 +12,21 @@ const projectId = ref('')
 const projectError = ref('')
 const projectImportDialog = ref<InstanceType<typeof ProjectImportDialog>>()
 const projectSubmitting = ref(false)
+const projectHistory = ref<ProjectRevision[]>([])
+const historyProjectId = ref('')
+const historyLoading = ref(false)
+const historyError = ref('')
+const historyNotice = ref('')
+const selectedProjectRevision = ref('')
+let historyRequest = 0
 let scopeChosen = false
 const activeProject = computed(() => projects.value.find(item => item.id === projectId.value))
+const revisions = computed(() => historyProjectId.value === projectId.value ? projectHistory.value : [])
+const latestRevision = computed(() => revisions.value[0])
+const chosenRevision = computed(() => revisions.value.find(item => item.revision === selectedProjectRevision.value))
 const scopedRuns = computed(() => runs.value.filter(item => projectIdFromFixture(item.fixture) === projectId.value))
 const run = ref<Run | null>(null)
+const recordedRevision = computed(() => runProjectRevision(run.value))
 const runId = ref('')
 const caseId = ref('')
 const comparing = ref(false)
@@ -64,7 +75,9 @@ function fixtureName(value: RunFixture | undefined) {
     : '内置样例'
 }
 function runLabel(item: Run) {
-  return isProjectFixture(item.fixture) ? '项目验收记录' : fixtureName(item.fixture)
+  if (!isProjectFixture(item.fixture)) return fixtureName(item.fixture)
+  const digest = runProjectRevision(item)
+  return digest ? '版本 ' + digest.slice(0, 8) : '项目验收记录'
 }
 function formatDate(value: string | undefined) {
   const d = new Date(value || '')
@@ -239,24 +252,72 @@ async function chooseProject(id: string) {
   await selectRun(scopedRuns.value[0]?.id ?? '')
 }
 function showProjectImport() { void projectImportDialog.value?.open() }
+function showRevisionImport() {
+  if (latestRevision.value) void projectImportDialog.value?.open(latestRevision.value)
+}
+async function loadProjectHistory(id = projectId.value, preferredRevision = '') {
+  if (!id) return
+  const request = ++historyRequest
+  historyLoading.value = true
+  historyError.value = ''
+  try {
+    const items = await api<ProjectRevision[]>(projectRevisionsHref(id))
+    if (request !== historyRequest || projectId.value !== id) return
+    if (!items.length) throw new Error('项目没有可读取的版本。')
+    historyProjectId.value = id
+    projectHistory.value = items
+    const wanted = preferredRevision || selectedProjectRevision.value
+    selectedProjectRevision.value = items.some(item => item.revision === wanted) ? wanted : items[0].revision
+    projects.value = projects.value.map(project => project.id === id ? { ...project, ...items[0] } : project)
+  } catch (error) {
+    if (request === historyRequest && projectId.value === id) historyError.value = '暂时无法读取版本历史。' + errorText(error)
+  } finally {
+    if (request === historyRequest) historyLoading.value = false
+  }
+}
+watch(projectId, id => {
+  ++historyRequest
+  historyProjectId.value = ''
+  projectHistory.value = []
+  selectedProjectRevision.value = ''
+  historyLoading.value = false
+  historyError.value = ''
+  historyNotice.value = ''
+  if (id) void loadProjectHistory(id)
+})
 async function projectImported(project: ImportedProject) {
   projects.value = [project, ...projects.value.filter(item => item.id !== project.id)]
   projectError.value = ''
   await chooseProject(project.id)
 }
+function projectRevised(item: ProjectRevision) {
+  projects.value = projects.value.map(project => project.id === item.id ? { ...project, ...item } : project)
+  if (projectId.value !== item.id) return
+  historyProjectId.value = item.id
+  projectHistory.value = [item, ...revisions.value.filter(previous => previous.revision !== item.revision)]
+  selectedProjectRevision.value = item.revision
+  historyNotice.value = '新版本 ' + item.revision.slice(0, 12) + ' 已保存。'
+  void loadProjectHistory(item.id, item.revision)
+}
 async function startProject() {
   const entry = activeProject.value
-  if (!entry || projectSubmitting.value) return
+  const snapshot = chosenRevision.value
+  if (!entry || !snapshot || historyLoading.value || projectSubmitting.value) return
   projectSubmitting.value = true
   feedback.value = ''
   try {
     const created = await api<Run>(projectHref(entry.id) + '/runs', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body:'{}',
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: snapshot.revision }),
     })
     connected.value = true
     if (projectId.value === entry.id) await selectRun(created.id, created)
     else runs.value = [created, ...runs.value.filter(item => item.id !== created.id)]
-  } catch (error) { if (projectId.value === entry.id) feedback.value = errorText(error) }
+  } catch (error) {
+    if (projectId.value === entry.id) {
+      feedback.value = error instanceof ApiError && (error.status === 404 || error.status === 409)
+        ? '无法运行所选版本，请先刷新版本历史并核对。' : errorText(error)
+    }
+  }
   finally { projectSubmitting.value = false }
 }
 
@@ -294,7 +355,7 @@ async function cancel() {
 function expandImage() { if (viewImage.value) lightbox.value?.showModal() }
 
 onMounted(() => void load())
-onUnmounted(() => { ++revision; stopStream() })
+onUnmounted(() => { ++revision; ++historyRequest; stopStream() })
 </script>
 
 <template>
@@ -310,7 +371,7 @@ onUnmounted(() => { ++revision; stopStream() })
         <span class="scope-chip"><Icon name="lock" :size="13"/> 隔离执行</span>
         <span class="connection" :data-state="connected ? 'up' : connected === false ? 'down' : 'wait'"><i></i>{{ statusText }}</span>
         <button type="button" class="button button-quiet import-trigger" @click="showProjectImport"><Icon name="box" :size="15"/> 导入项目</button>
-        <button v-if="activeProject" type="button" class="button button-main" :disabled="projectSubmitting" @click="startProject"><Icon name="play" :size="15"/> {{ projectSubmitting ? '正在开始…' : '运行项目' }}</button>
+        <button v-if="activeProject" type="button" class="button button-main" :disabled="projectSubmitting || historyLoading || !chosenRevision" @click="startProject"><Icon name="play" :size="15"/> {{ projectSubmitting ? '正在开始…' : '运行项目' }}</button>
         <button v-else type="button" class="button button-main" @click="openNew"><Icon name="plus" :size="16"/> 新建验收</button>
       </div>
     </header>
@@ -338,7 +399,7 @@ onUnmounted(() => { ++revision; stopStream() })
             :class="{ selected: runId === item.id }" :aria-current="runId === item.id ? 'true' : undefined"
             @click="selectRun(item.id)">
             <span class="run-card-icon" :data-tone="tone(item.status)"><Icon name="box" :size="17"/></span>
-            <span class="run-card-text"><strong>{{ runLabel(item) }}</strong>
+            <span class="run-card-text"><strong :title="runProjectRevision(item) || undefined">{{ runLabel(item) }}</strong>
               <small>{{ formatDate(item.created_at) }}</small>
             </span>
             <span class="run-card-badge" :data-tone="tone(item.status)">{{ statusLabel(item.status) }}</span>
@@ -350,6 +411,29 @@ onUnmounted(() => { ++revision; stopStream() })
 
       <main class="workbench" aria-label="交付验收详情">
         <div v-if="feedback" class="banner" role="alert"><Icon name="alert" :size="18"/><span>{{ feedback }}</span><button type="button" class="button button-quiet" @click="load">刷新</button></div>
+        <section v-if="activeProject" class="surface revision-panel" aria-labelledby="revision-title">
+          <div class="surface-head">
+            <div class="surface-title"><Icon name="history" :size="17"/><h2 id="revision-title">版本历史</h2></div>
+            <span v-if="revisions.length" class="subtle-label">{{ revisions.length }} 个版本</span>
+            <button type="button" class="button icon-button revision-refresh" aria-label="刷新版本历史" title="刷新版本历史" :disabled="historyLoading" @click="loadProjectHistory()"><Icon name="refresh" :size="15"/></button>
+            <button type="button" class="button button-quiet revision-add" :disabled="historyLoading || !latestRevision" @click="showRevisionImport"><Icon name="plus" :size="15"/>添加新版本</button>
+          </div>
+          <div class="revision-panel-body" :aria-busy="historyLoading">
+            <div v-if="revisions.length" class="revision-select-field">
+              <label for="project-version">选择项目版本</label>
+              <select id="project-version" v-model="selectedProjectRevision" class="compare-select" :disabled="historyLoading || projectSubmitting" aria-describedby="revision-help">
+                <option v-for="(item, index) in revisions" :key="item.revision" :value="item.revision">{{ index === 0 ? '最新版本' : '历史版本' }} · {{ item.revision.slice(0, 12) }} · {{ formatDate(item.created_at) }}</option>
+              </select>
+            </div>
+            <div v-if="chosenRevision" id="revision-help" class="revision-selection">
+              <span class="badge" :data-tone="chosenRevision.revision === latestRevision?.revision ? 'pass' : 'muted'">{{ chosenRevision.revision === latestRevision?.revision ? '最新' : '历史快照' }}</span>
+              <span>{{ chosenRevision.checks_count }} 项检查 · 运行将使用此快照</span>
+            </div>
+            <p v-if="historyError" class="error-inline revision-message" role="alert">{{ historyError }}</p>
+            <p v-else-if="historyLoading && !revisions.length" class="aside-empty revision-message" role="status">正在读取版本历史…</p>
+            <p v-if="historyNotice" class="file-ready revision-message" role="status">{{ historyNotice }}</p>
+          </div>
+        </section>
         <template v-if="run">
           <section class="run-header">
             <div class="eyebrow">VERIFICATION / 运行详情</div>
@@ -357,6 +441,7 @@ onUnmounted(() => { ++revision; stopStream() })
               <div><h1>{{ fixtureName(run.fixture) }}</h1><p class="run-meta"><span class="mono">{{ run.id }}</span><span aria-hidden="true">·</span><span>{{ formatDate(run.created_at) }}</span></p></div>
               <span class="badge status-badge" :data-tone="tone(run.status)" aria-live="polite"><i></i>{{ statusLabel(run.status) }}</span>
             </div>
+            <div v-if="recordedRevision" class="run-revision"><span>本次运行版本</span><code :title="recordedRevision">{{ recordedRevision.slice(0, 12) }}</code><span v-if="latestRevision && recordedRevision !== latestRevision.revision" class="badge">历史版本</span></div>
             <div class="mode-line"><Icon :name="run.model_mode === 'live' ? 'pulse' : 'info'" :size="15"/><strong>{{ modeText }}</strong><span>{{ isProjectFixture(run.fixture) ? '本地项目执行确定性功能检查，不调用外部模型。' : run.model_mode === 'live' ? '模型生成的内容须由运行证据验证。' : '模型推理使用模拟提供方，浏览器验收照常执行。' }}</span></div>
           </section>
 
@@ -371,7 +456,7 @@ onUnmounted(() => { ++revision; stopStream() })
             <button type="button" :aria-pressed="!comparing" @click="comparing = false"><Icon name="file" :size="14"/>运行详情</button>
             <button type="button" :aria-pressed="comparing" @click="comparing = true"><Icon name="layers" :size="14"/>版本对比</button>
           </div>
-          <RunComparison v-if="comparing && reportReady" :run="run" :runs="runs" :project-name="activeProject?.name" @select-case="displayComparedCase"/>
+          <RunComparison v-if="comparing && reportReady" :run="run" :runs="runs" :project-name="activeProject?.name" :project-revisions="revisions" @select-case="displayComparedCase"/>
           <template v-else>
           <section class="surface evidence-surface" aria-label="原始验收证据">
             <div class="surface-head">
@@ -412,9 +497,9 @@ onUnmounted(() => { ++revision; stopStream() })
         <section v-else-if="activeProject" class="home project-home">
           <div class="eyebrow">PROJECT / OFFLINE HTML</div>
           <h1>{{ activeProject.name }}</h1>
-          <p>已保存这一版单文件网页，尚未在此项目留下验收记录。运行后可以查看实际断言、截图和报告。</p>
-          <div class="project-home-details"><span><Icon name="checks" :size="15"/> {{ activeProject.checks_count }} 项功能检查</span><span><Icon name="lock" :size="15"/> 不调用模型</span><span class="mono">版本 {{ activeProject.revision.slice(0,12) }}</span></div>
-          <button type="button" class="button button-main" :disabled="projectSubmitting" @click="startProject"><Icon name="play" :size="15"/> {{ projectSubmitting ? '正在开始…' : '运行项目验收' }}</button>
+          <p>该项目还没有运行记录。选择上方的版本并开始验收，之后可查看实际断言、截图和报告。</p>
+          <div class="project-home-details"><span v-if="chosenRevision"><Icon name="checks" :size="15"/> {{ chosenRevision.checks_count }} 项功能检查</span><span><Icon name="lock" :size="15"/> 不调用模型</span></div>
+          <button type="button" class="button button-main" :disabled="projectSubmitting || historyLoading || !chosenRevision" @click="startProject"><Icon name="play" :size="15"/> {{ projectSubmitting ? '正在开始…' : '运行项目验收' }}</button>
         </section>
         <section v-else class="home">
           <div class="eyebrow">SHIPREADY / WORKBENCH</div>
@@ -478,7 +563,7 @@ onUnmounted(() => { ++revision; stopStream() })
       </aside>
     </div>
 
-    <ProjectImportDialog ref="projectImportDialog" @imported="projectImported"/>
+    <ProjectImportDialog ref="projectImportDialog" @imported="projectImported" @revised="projectRevised"/>
     <dialog ref="dialog" class="dialog" aria-labelledby="dialog-title">
       <form @submit.prevent="createRun">
         <div class="dialog-head">

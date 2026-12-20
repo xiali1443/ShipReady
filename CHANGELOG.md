@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+- Keep immutable revisions under one registered project; explicitly re-run the latest or a chosen revision.
+- Compare functional evidence across revisions of the same project. Changing or removing a check is not a confirmed fix; cross-revision results without definition provenance are incomparable.
+- Preserve existing snapshots and run reports and add a local hands-on regression example.
+
 ## 0.3.0
 - Import a user-owned standalone HTML page with a bounded JSON acceptance manifest.
 - Run browser-only checks with a separate origin, renderer sandbox and no outbound model calls.

@@ -1,0 +1,52 @@
+{
+  "passed": true,
+  "project_id": "3d1f30bebf14432bbc8aa88e434491a0",
+  "baseline": {
+    "id": "bd96eeb8945b4ec4873177b9b7284fd2",
+    "revision": "cf82937793733a1f1f578f31a814889dcdc2a15f6cc1b1212e959347c56311f7",
+    "statuses": {
+      "departure": "PASS",
+      "arrivals": "FAIL",
+      "title_visible": "PASS",
+      "policy": "FAIL",
+      "queue": "FAIL",
+      "receipts": "PASS"
+    },
+    "screenshots_decoded": 6
+  },
+  "current": {
+    "id": "2d7fcd95149b4670803f0ba9f483eecc",
+    "revision": "3a1db80672042eb021ee2ab48b600f4b34cc3297116d8dba41464614e7ce71b6",
+    "statuses": {
+      "departure": "FAIL",
+      "arrivals": "PASS",
+      "title_visible": "PASS",
+      "policy": "PASS",
+      "queue": "PASS",
+      "passes": "PASS"
+    },
+    "screenshots_decoded": 6
+  },
+  "exact_old_rerun": {
+    "id": "69378bd60ff04bdd9b1cf3b6c0d14ef6",
+    "revision": "cf82937793733a1f1f578f31a814889dcdc2a15f6cc1b1212e959347c56311f7",
+    "statuses": {
+      "departure": "PASS",
+      "arrivals": "FAIL",
+      "title_visible": "PASS",
+      "policy": "FAIL",
+      "queue": "FAIL",
+      "receipts": "PASS"
+    },
+    "screenshots_decoded": 6
+  },
+  "browser_screenshots": [
+    "revision-upload.png",
+    "revision-comparison.png"
+  ],
+  "explicit_run_only": true,
+  "both_comparison_evidence_images_decoded": true,
+  "markdown_download_verified": true,
+  "no_mobile_horizontal_overflow_at_390_px": true,
+  "page_errors": []
+}

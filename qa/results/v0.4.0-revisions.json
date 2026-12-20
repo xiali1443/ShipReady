@@ -1,0 +1,189 @@
+{
+  "passed": true,
+  "version": "0.4.0",
+  "measured_at_utc": "2026-12-20T20:14:02.467897+00:00",
+  "project": {
+    "id": "9e481e768fa549fe9d4d445b0180dd76",
+    "name": "QA Transit Kiosk",
+    "revision": "cf82937793733a1f1f578f31a814889dcdc2a15f6cc1b1212e959347c56311f7",
+    "checks_count": 6,
+    "created_at": "2026-12-20T20:12:40.817Z"
+  },
+  "revisions": [
+    {
+      "id": "9e481e768fa549fe9d4d445b0180dd76",
+      "name": "QA Transit Kiosk",
+      "revision": "3a1db80672042eb021ee2ab48b600f4b34cc3297116d8dba41464614e7ce71b6",
+      "checks_count": 6,
+      "created_at": "2026-12-20T20:13:52.934Z",
+      "parent_revision": "cf82937793733a1f1f578f31a814889dcdc2a15f6cc1b1212e959347c56311f7"
+    },
+    {
+      "id": "9e481e768fa549fe9d4d445b0180dd76",
+      "name": "QA Transit Kiosk",
+      "revision": "cf82937793733a1f1f578f31a814889dcdc2a15f6cc1b1212e959347c56311f7",
+      "checks_count": 6,
+      "created_at": "2026-12-20T20:12:40.817Z",
+      "parent_revision": null
+    }
+  ],
+  "baseline": {
+    "id": "cbd785766ece4174aa5322eded76a926",
+    "revision": "cf82937793733a1f1f578f31a814889dcdc2a15f6cc1b1212e959347c56311f7",
+    "statuses": {
+      "departure": "PASS",
+      "arrivals": "FAIL",
+      "title_visible": "PASS",
+      "policy": "FAIL",
+      "queue": "FAIL",
+      "receipts": "PASS"
+    },
+    "screenshots_decoded": 6
+  },
+  "current": {
+    "id": "460301658d9a445f931d9790f29848ed",
+    "revision": "3a1db80672042eb021ee2ab48b600f4b34cc3297116d8dba41464614e7ce71b6",
+    "statuses": {
+      "departure": "FAIL",
+      "arrivals": "PASS",
+      "title_visible": "PASS",
+      "policy": "PASS",
+      "queue": "PASS",
+      "passes": "PASS"
+    },
+    "screenshots_decoded": 6
+  },
+  "forward": {
+    "departure": {
+      "category": "REGRESSION",
+      "reason_code": "SAME_CRITERION"
+    },
+    "arrivals": {
+      "category": "FIXED",
+      "reason_code": "SAME_CRITERION"
+    },
+    "title_visible": {
+      "category": "UNCHANGED_PASS",
+      "reason_code": "SAME_CRITERION"
+    },
+    "policy": {
+      "category": "INCOMPARABLE",
+      "reason_code": "RULE_DEFINITION_CHANGED"
+    },
+    "queue": {
+      "category": "INCOMPARABLE",
+      "reason_code": "RULE_DEFINITION_CHANGED"
+    },
+    "receipts": {
+      "category": "INCOMPARABLE",
+      "reason_code": "CASE_MISSING"
+    },
+    "passes": {
+      "category": "INCOMPARABLE",
+      "reason_code": "CASE_MISSING"
+    }
+  },
+  "backward": {
+    "passes": {
+      "category": "INCOMPARABLE",
+      "reason_code": "CASE_MISSING"
+    },
+    "queue": {
+      "category": "INCOMPARABLE",
+      "reason_code": "RULE_DEFINITION_CHANGED"
+    },
+    "policy": {
+      "category": "INCOMPARABLE",
+      "reason_code": "RULE_DEFINITION_CHANGED"
+    },
+    "title_visible": {
+      "category": "UNCHANGED_PASS",
+      "reason_code": "SAME_CRITERION"
+    },
+    "arrivals": {
+      "category": "REGRESSION",
+      "reason_code": "SAME_CRITERION"
+    },
+    "departure": {
+      "category": "FIXED",
+      "reason_code": "SAME_CRITERION"
+    },
+    "receipts": {
+      "category": "INCOMPARABLE",
+      "reason_code": "CASE_MISSING"
+    }
+  },
+  "baseline_hashes": {
+    "report.json": "c1d9c0beda0d456e727a69212aa0572358fa717ad67a2020ab3e1cc1226f250a",
+    "acceptance-plan.json": "00f009ac98cb51d7744eed1e3339656bea7e41adea2826986b793fb0ed187258",
+    "check-arrivals.observation.json": "4c71b9bb297d14a2f913158e1959c1985fd75c7cb51625a04361eab869c58633",
+    "check-arrivals.png": "55d7a166fed602f01f3f3a14a2441cf7993e8902bd29ccd69b24b4f543ae8d46",
+    "check-departure.observation.json": "eafc8cd38b97bdd49657be020a93da276b6b8ee7cea1729e04c73570e06be5a0",
+    "check-departure.png": "55d7a166fed602f01f3f3a14a2441cf7993e8902bd29ccd69b24b4f543ae8d46",
+    "check-policy.observation.json": "b57c4a8bf2f63b5d7ffdcddb385abfcb505e3b89f3e56c4c4ac5b96e37a14a38",
+    "check-policy.png": "55d7a166fed602f01f3f3a14a2441cf7993e8902bd29ccd69b24b4f543ae8d46",
+    "check-queue.observation.json": "c51da5b62489be3bb852b9c78ab7e8a18b46274a47362f4402ef0f49ad0ffd43",
+    "check-queue.png": "55d7a166fed602f01f3f3a14a2441cf7993e8902bd29ccd69b24b4f543ae8d46",
+    "check-receipts.observation.json": "ab711a9c94550e97d8c1db745689ac4d72d6b4a77e5bff2dfc98060757417527",
+    "check-receipts.png": "55d7a166fed602f01f3f3a14a2441cf7993e8902bd29ccd69b24b4f543ae8d46",
+    "check-title_visible.observation.json": "9799e2a2e366adf4e5a2ff520cdbc87c98594680a536847a605e4fe8c8a67108",
+    "check-title_visible.png": "55d7a166fed602f01f3f3a14a2441cf7993e8902bd29ccd69b24b4f543ae8d46"
+  },
+  "current_hashes": {
+    "report.json": "7a240b729aff47b141329569f02914ba96bf8bf08dd0d157c20fd4756aa97714",
+    "acceptance-plan.json": "4b81363299e14492c381dcd299619b7a411eade3d3ca0cafd85cc3f85ecfa77e",
+    "check-arrivals.observation.json": "66bb1511c33be14e8230ca3d0488ed40e84ccfc324512e840803619ec17d6302",
+    "check-arrivals.png": "4f59b5f3477b1e6c34fb55adca6de0faefa02a904bba880ad5378cf3a7940b5c",
+    "check-departure.observation.json": "bd728eb90f47558ec885400dc0019052c665c714496956f50a3ef806dded870e",
+    "check-departure.png": "4f59b5f3477b1e6c34fb55adca6de0faefa02a904bba880ad5378cf3a7940b5c",
+    "check-passes.observation.json": "0c7d764264c76f0ff9ba6b5609fc5a848fffc458b59e5bc758316955df8aeb2c",
+    "check-passes.png": "4f59b5f3477b1e6c34fb55adca6de0faefa02a904bba880ad5378cf3a7940b5c",
+    "check-policy.observation.json": "1282562d23445ca1377b722d7efb38ec6af18d939e531fb9af48be2cc205f412",
+    "check-policy.png": "4f59b5f3477b1e6c34fb55adca6de0faefa02a904bba880ad5378cf3a7940b5c",
+    "check-queue.observation.json": "a578e146b34c823e6875c86bb744476eb5c47e49a8767ba70b634d83a9d4b93b",
+    "check-queue.png": "4f59b5f3477b1e6c34fb55adca6de0faefa02a904bba880ad5378cf3a7940b5c",
+    "check-title_visible.observation.json": "9911b1d49f32bba536a337302bef2695f96ca44825f2c97b058b302705e52205",
+    "check-title_visible.png": "4f59b5f3477b1e6c34fb55adca6de0faefa02a904bba880ad5378cf3a7940b5c"
+  },
+  "negative_requests": {
+    "stale base": 409,
+    "identical latest": 409,
+    "missing base": 422,
+    "malformed base": 422,
+    "unknown revision": 404,
+    "malformed revision": 422,
+    "live override": 422
+  },
+  "cross_project_comparison": "422",
+  "v03_cross_revision_guard": {
+    "departure": {
+      "category": "INCOMPARABLE",
+      "reason_code": "RULE_DEFINITION_UNKNOWN"
+    },
+    "arrivals": {
+      "category": "INCOMPARABLE",
+      "reason_code": "RULE_DEFINITION_UNKNOWN"
+    },
+    "title_visible": {
+      "category": "INCOMPARABLE",
+      "reason_code": "RULE_DEFINITION_UNKNOWN"
+    },
+    "policy": {
+      "category": "INCOMPARABLE",
+      "reason_code": "RULE_DEFINITION_UNKNOWN"
+    },
+    "queue": {
+      "category": "INCOMPARABLE",
+      "reason_code": "RULE_DEFINITION_UNKNOWN"
+    },
+    "receipts": {
+      "category": "INCOMPARABLE",
+      "reason_code": "CASE_MISSING"
+    },
+    "passes": {
+      "category": "INCOMPARABLE",
+      "reason_code": "CASE_MISSING"
+    }
+  },
+  "v03_history_unchanged": true
+}

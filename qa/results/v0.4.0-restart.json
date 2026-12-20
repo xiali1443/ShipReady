@@ -1,0 +1,30 @@
+{
+  "passed": true,
+  "exact_old_rerun": {
+    "id": "91fe6ccc07a84f85b0e22c28802d9f0f",
+    "revision": "cf82937793733a1f1f578f31a814889dcdc2a15f6cc1b1212e959347c56311f7",
+    "statuses": {
+      "departure": "PASS",
+      "arrivals": "FAIL",
+      "title_visible": "PASS",
+      "policy": "FAIL",
+      "queue": "FAIL",
+      "receipts": "PASS"
+    },
+    "screenshots_decoded": 6
+  },
+  "latest_default_rerun": {
+    "id": "7ac5af62357f4ffeb0709725d0e5e386",
+    "revision": "3a1db80672042eb021ee2ab48b600f4b34cc3297116d8dba41464614e7ce71b6",
+    "statuses": {
+      "departure": "FAIL",
+      "arrivals": "PASS",
+      "title_visible": "PASS",
+      "policy": "PASS",
+      "queue": "PASS",
+      "passes": "PASS"
+    },
+    "screenshots_decoded": 6
+  },
+  "saved_report_and_evidence_preserved": true
+}

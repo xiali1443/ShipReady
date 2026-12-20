@@ -2,6 +2,7 @@ export type Fixture = 'good' | 'faulty'
 export type ProjectFixture = `project:${string}`
 export type RunFixture = Fixture | ProjectFixture
 export interface ImportedProject { id: string; name: string; revision: string; checks_count: number; created_at: string }
+export interface ProjectRevision extends ImportedProject { parent_revision: string | null }
 export interface ProjectCheck {
   id: string
   title: string
@@ -16,6 +17,7 @@ export interface ProjectImport { name: string; html: string; checks: ProjectChec
 export const isProjectFixture = (fixture: string): fixture is ProjectFixture => fixture.startsWith('project:')
 export const projectIdFromFixture = (fixture: RunFixture) => isProjectFixture(fixture) ? fixture.slice('project:'.length) : ''
 export const projectHref = (id: string) => '/api/projects/' + encodeURIComponent(id)
+export const projectRevisionsHref = (id: string) => projectHref(id) + '/revisions'
 export type ModelMode = 'mock' | 'live'
 export interface EvidenceEvent { type: string; message: string; ts: string; seq?: number }
 export interface VerificationCase {
@@ -28,6 +30,8 @@ export interface VerificationCase {
 }
 export interface RequirementRef { case_id: string; requirement_id: string; source: string; start_line: number; end_line: number }
 export interface RunMetadata {
+  fixture_revision?: string
+  project?: { id: string; name: string; revision: string }
   requirement_refs?: RequirementRef[]
   model_triage?: { status?: string; functional_status?: string; calls?: number; input_tokens?: number; output_tokens?: number }
 }
@@ -46,6 +50,19 @@ export interface Run {
 export interface Health { status?: string; live_configured?: boolean }
 export const base = (id: string) => '/api/runs/' + encodeURIComponent(id)
 export const artifactHref = (id: string, filename: string) => base(id) + '/artifacts/' + encodeURIComponent(filename)
+export function runProjectRevision(run?: Run | null) {
+  if (!run || !isProjectFixture(run.fixture)) return ''
+  const digest = run.metadata?.project?.revision ?? run.metadata?.fixture_revision
+  return digest && /^[a-f0-9]{64}$/.test(digest) ? digest : ''
+}
+
+export class ApiError extends Error {
+  readonly status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
 
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   let res: Response
@@ -67,7 +84,7 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
       const field = Array.isArray(item.loc) ? item.loc.filter((part: unknown) => part !== 'body').join('.') : ''
       return [field ? field + '：' + item.msg : item.msg]
     }).slice(0, 3).join('；') : ''
-    throw new Error(typeof reason === 'string' ? reason : validation || '请求未成功（HTTP ' + res.status + '）。')
+    throw new ApiError(typeof reason === 'string' ? reason : validation || '请求未成功（HTTP ' + res.status + '）。', res.status)
   }
   return value as T
 }
@@ -93,7 +110,10 @@ export interface RunComparison {
   counts?: Partial<Record<ComparisonCategory, number>>
   cases: ComparedCase[]
   reason?: string | null
-  metadata?: { baseline_model_mode?: ModelMode; current_model_mode?: ModelMode; mixed_model_modes?: boolean; functional_only?: boolean }
+  metadata?: {
+    baseline_model_mode?: ModelMode; current_model_mode?: ModelMode; mixed_model_modes?: boolean; functional_only?: boolean;
+    baseline_project_revision?: string | null; current_project_revision?: string | null; cross_project_revisions?: boolean
+  }
 }
 export const comparisonHref = (currentId: string, baselineId: string, format: 'json' | 'md' = 'json') =>
   base(currentId) + (format === 'md' ? '/compare.md?' : '/compare?') + new URLSearchParams({ baseline: baselineId }).toString()

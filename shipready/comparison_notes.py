@@ -9,7 +9,10 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
 
+from .comparison import _project_proof
+
 _SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
+_REVISION = re.compile(r"[0-9a-f]{64}\Z")
 _MD = re.compile(r"([\\`*_{}\[\]()#+~|!])")
 _MAX_CASES = 128
 _LABELS = {
@@ -69,7 +72,8 @@ def _evidence_links(run_id: Any, names: list[str]) -> str:
 
 
 def _category(
-    case: Mapping[str, Any], baseline_files: list[str], current_files: list[str], status: str
+    case: Mapping[str, Any], baseline_files: list[str], current_files: list[str], status: str,
+    *, cross_revision: bool = False,
 ) -> tuple[str, str]:
     category = _tag(case.get("category"))
     baseline_status, current_status = _tag(case.get("baseline_status")), _tag(case.get("current_status"))
@@ -89,6 +93,11 @@ def _category(
             return "INCOMPARABLE", "基线或当前的需求编号缺失或不一致。"
         if not all(any(name.lower().endswith(".png") for name in side) for side in (baseline_files, current_files)):
             return "INCOMPARABLE", "基线或当前结果缺少可链接截图证据；不能判定修复或回归。"
+        case_id = case.get("id")
+        if cross_revision and (
+            not _segment(case_id) or not all(_project_proof(case_id, side) for side in (baseline_files, current_files))
+        ):
+            return "INCOMPARABLE", "跨版本对比缺少完整的已登记验收证据。"
         if (baseline_status, current_status) != _CASE_STATES[category]:
             return "INCOMPARABLE", "判定与两次实测状态不一致；不能判定修复或回归。"
     return category, reason
@@ -112,7 +121,16 @@ def comparison_markdown(result: Mapping[str, Any]) -> str:
         "",
     ]
     meta = result.get("metadata")
+    cross_revision = False
     if isinstance(meta, Mapping):
+        if "baseline_project_revision" in meta or "current_project_revision" in meta:
+            revisions = [meta.get(key) for key in ("baseline_project_revision", "current_project_revision")]
+            old_rev, new_rev = (
+                f"`{value}`" if isinstance(value, str) and _REVISION.fullmatch(value) else "未核实"
+                for value in revisions
+            )
+            out.extend([f"项目版本：{old_rev} → {new_rev}。", ""])
+            cross_revision = meta.get("cross_project_revisions") is True
         old = _escape(meta.get("baseline_model_mode"), 30) or "未知"
         new = _escape(meta.get("current_model_mode"), 30) or "未知"
         out.extend([f"模型模式：{old} → {new}。比较仅覆盖功能结论，不评价模型性能。", ""])
@@ -123,7 +141,7 @@ def comparison_markdown(result: Mapping[str, Any]) -> str:
     for case in cases:
         baseline_files = _files(case.get("baseline_evidence")) if _segment(baseline_id) else []
         current_files = _files(case.get("current_evidence")) if _segment(current_id) else []
-        category, reason = _category(case, baseline_files, current_files, status)
+        category, reason = _category(case, baseline_files, current_files, status, cross_revision=cross_revision)
         counts[category] += 1
         rows.append((
             case, category, reason,

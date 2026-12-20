@@ -26,7 +26,10 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__
 from .db import ACTIVE, TERMINAL, RunStore
-from .projects import CreateProject, MAX_PAYLOAD_BYTES, ProjectLimitError, ProjectSnapshotError, ProjectStore
+from .projects import (
+    AddProjectRevision, CreateProject, MAX_PAYLOAD_BYTES, REVISION,
+    ProjectLimitError, ProjectRevisionConflict, ProjectSnapshotError, ProjectStore, ProjectWriteError,
+)
 
 LOGGER = logging.getLogger("shipready.api")
 REPO = Path(__file__).resolve().parent.parent
@@ -278,7 +281,7 @@ def _save_fixture_revision(metadata: dict[str, Any], path: Path, packaged: str |
 
 
 def _normalize(
-    raw: Any, evidence_dir: Path, mode: str
+    raw: Any, evidence_dir: Path, mode: str, *, registered_project: bool = False
 ) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
     if not isinstance(raw, dict) or not isinstance(raw.get("cases"), list):
         return "UNVERIFIED", [], {}
@@ -369,6 +372,26 @@ def _normalize(
             and entry["case_id"] in seen
             and type(entry.get("start_line")) is int and type(entry.get("end_line")) is int
             and 0 < entry["start_line"] <= entry["end_line"] <= 10**6
+        ]
+    # Persist only typed check fingerprints, not the manifest's definition
+    # values. A duplicate or malformed fingerprint never establishes identity.
+    digests = raw.get("project_check_digests")
+    if registered_project and isinstance(digests, list) and len(digests) <= MAX_CASES:
+        by_case: dict[str, Any] = {}
+        duplicates: set[str] = set()
+        for entry in digests:
+            if not isinstance(entry, dict) or not isinstance(entry.get("case_id"), str):
+                continue
+            case_id = entry["case_id"]
+            if case_id not in seen or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", case_id):
+                continue
+            if case_id in by_case:
+                duplicates.add(case_id)
+            by_case[case_id] = entry.get("sha256")
+        metadata["project_check_digests"] = [
+            {"case_id": case_id, "sha256": digest}
+            for case_id, digest in by_case.items()
+            if case_id not in duplicates and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)
         ]
     triage = raw.get("model_triage")
     if mode == "live" and isinstance(triage, dict):
@@ -518,6 +541,13 @@ def create_app(
             raise HTTPException(404, "Run not found.")
         return found
 
+    def project_provenance(project: dict[str, Any]) -> dict[str, Any]:
+        project_id, revision = project["id"], project["revision"]
+        return {
+            "fixture_revision": revision,
+            "project": {"id": project_id, "name": _scrub(project["name"], 100), "revision": revision},
+        }
+
     async def execute(
         run_id: str, fixture: str, model_mode: str, project: dict[str, Any] | None = None,
     ) -> None:
@@ -559,14 +589,11 @@ def create_app(
                 else:
                     pending = verify_project(project, path, emit)
                 result = await asyncio.wait_for(pending, timeout=180)
-                status, cases, metadata = _normalize(result, path, model_mode)
+                status, cases, metadata = _normalize(result, path, model_mode, registered_project=project is not None)
                 if project is None:
                     _save_fixture_revision(metadata, path, revision)
                 else:
-                    metadata["fixture_revision"] = project["revision"]
-                    metadata["project"] = {
-                        "id": project["id"], "name": _scrub(project["name"], 100), "revision": project["revision"],
-                    }
+                    metadata.update(project_provenance(project))
                 store.finish(run_id, status, cases, f"Run finished: {status}.", metadata)
         except asyncio.CancelledError:
             store.finish(run_id, "CANCELLED", [], "Run cancelled before completion.")
@@ -594,7 +621,7 @@ def create_app(
             raise HTTPException(429, "Too many queued runs. Wait for one to finish.")
         run_id = uuid4().hex
         store: RunStore = request.app.state.store
-        store.create(run_id, fixture, model_mode)
+        store.create(run_id, fixture, model_mode, metadata=project_provenance(project) if project is not None else None)
         request.app.state.tasks[run_id] = asyncio.create_task(execute(run_id, fixture, model_mode, project))
         return require_run(request, run_id)
 
@@ -638,19 +665,61 @@ def create_app(
             raise HTTPException(404, "Project not found.")
         return metadata
 
+    @app.get("/api/projects/{project_id}/revisions")
+    def project_revisions(project_id: str, request: Request) -> list[dict[str, Any]]:
+        if request.query_params:
+            raise HTTPException(422, "This endpoint takes no query options.")
+        try:
+            revisions = request.app.state.projects.history(project_id)
+        except ProjectSnapshotError:
+            raise HTTPException(409, "The local project revision history cannot be verified.") from None
+        if revisions is None:
+            raise HTTPException(404, "Project not found.")
+        return revisions
+
+    @app.post(
+        "/api/projects/{project_id}/revisions", status_code=201,
+        summary="Append an immutable revision to an existing local project",
+    )
+    async def register_revision(project_id: str, request: Request) -> dict[str, Any]:
+        if request.query_params:
+            raise HTTPException(422, "This endpoint takes no query options.")
+        incoming = await _bounded_json(request, MAX_PAYLOAD_BYTES)
+        try:
+            definition = AddProjectRevision.model_validate(incoming)
+        except ValidationError as exc:
+            raise HTTPException(422, _validation_errors(exc)) from None
+        try:
+            revision = request.app.state.projects.add_revision(project_id, definition)
+        except ProjectRevisionConflict as exc:
+            raise HTTPException(409, str(exc)) from None
+        except (ProjectWriteError, OSError):
+            raise HTTPException(500, "Could not save the local project revision.") from None
+        except ProjectSnapshotError:
+            raise HTTPException(409, "The local project snapshot cannot be verified.") from None
+        if revision is None:
+            raise HTTPException(404, "Project not found.")
+        return revision
+
     @app.post("/api/projects/{project_id}/runs", status_code=202)
     async def run_project(project_id: str, request: Request) -> dict[str, Any]:
         if request.query_params:
             raise HTTPException(422, "This endpoint takes no query options.")
         incoming = await _bounded_json(request, 1024, empty_ok=True)
-        if not isinstance(incoming, dict) or incoming:
-            raise HTTPException(422, "This endpoint takes no options; send an empty body or {}.")
+        revision = None
+        if incoming != {}:
+            if (
+                not isinstance(incoming, dict) or set(incoming) != {"revision"}
+                or not isinstance(incoming["revision"], str) or not REVISION.fullmatch(incoming["revision"])
+            ):
+                raise HTTPException(422, "Send an empty body, {}, or an exact project revision.")
+            revision = incoming["revision"]
         try:
-            project = request.app.state.projects.snapshot(project_id)
+            project = request.app.state.projects.snapshot(project_id, revision)
         except ProjectSnapshotError:
             raise HTTPException(409, "The local project snapshot cannot be verified.") from None
         if project is None:
-            raise HTTPException(404, "Project not found.")
+            raise HTTPException(404, "Project or revision not found." if revision is not None else "Project not found.")
         return queue_run(request, f"project:{project_id}", "mock", project)
 
     @app.get("/api/runs")
