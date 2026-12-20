@@ -15,7 +15,7 @@ env:
 jobs:
   unit:
     name: Functional suite · Linux
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -53,8 +53,8 @@ jobs:
       matrix:
         include:
           - {mode: windows, os: windows-2025}
-          - {mode: linux, os: ubuntu-24.04}
-          - {mode: docker, os: ubuntu-24.04}
+          - {mode: linux, os: ubuntu-22.04}
+          - {mode: docker, os: ubuntu-22.04}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 28
     steps:
