@@ -1,0 +1,87 @@
+name: Release qualification
+on:
+  push:
+    branches: [main, 'qa/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-qualification-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  SHIPREADY_LIVE_ENABLED: '0'
+  SHIPREADY_REQUIRE_BROWSER: '1'
+
+jobs:
+  unit:
+    name: Functional suite · Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: npm ci --no-audit && npm run build
+        working-directory: frontend
+      - run: python -m pytest -q
+      - name: Replay real browser evidence after upgrade and backup restore
+        run: >-
+          python -m qa.upgrade_restore_smoke
+          --candidate-version "$(python -c 'from shipready import __version__; print(__version__)')"
+          --output qa-upgrade.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: qualification-upgrade
+          path: qa-upgrade.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  packaged:
+    name: Packaged startup · ${{ matrix.mode }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {mode: windows, os: windows-2025}
+          - {mode: linux, os: ubuntu-24.04}
+          - {mode: docker, os: ubuntu-24.04}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: matrix.mode != 'docker'
+        with:
+          node-version: '22'
+      - run: python -m pip install -r requirements-dev.txt
+      - if: matrix.mode == 'linux'
+        run: python -m playwright install-deps chromium
+      - if: matrix.mode == 'windows'
+        run: python -m pytest -q tests/test_data_lock.py
+      - name: Start packaged app and verify browser evidence and restart
+        run: python -m qa.platform_smoke --mode ${{ matrix.mode }} --out qa-result.json --log-dir qa-diagnostics
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: qualification-${{ matrix.mode }}
+          path: |
+            qa-result.json
+            qa-diagnostics/
+          if-no-files-found: ignore
+          retention-days: 14

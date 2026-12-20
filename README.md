@@ -7,11 +7,13 @@ ShipReady 把软件功能验收跑成一条闭环：选择样例或导入自有�
 
 ## 运行
 
-需要 Python 3.12、Node.js 22.12+ 和 npm。首次启动会下载依赖和 Playwright Chromium。
+从源码启动需要 Python 3.12、Node.js 22.12+ 和 npm，首次会下载依赖和 Playwright Chromium。使用 Compose 时，这些依赖由镜像提供。
 
 - **Windows：** 解压源码后双击 `Start-ShipReady.cmd`，然后打开 [http://127.0.0.1:7860](http://127.0.0.1:7860)。终端保留，按 Ctrl+C 停止。
 - **macOS / Linux：** 在仓库根目录运行 `./start.sh`，访问同一地址。Linux 若缺少 Chromium 系统依赖，参见 [Playwright 官方安装说明](https://playwright.dev/python/docs/intro)。
-- **Docker（配置已提供）：** `docker compose up --build`；停止用 `docker compose down`。端口只绑定本机，不将内部验收工作台暴露到公网。
+- **Docker Compose（Linux 容器）：** `docker compose up --build --wait`；停止用 `docker compose down`（不加 `-v`）。宿主机端口只绑定本机。先确认运行环境满足 [Chromium 沙箱要求](docs/CONTAINER.md)。
+
+换版本前先做完整数据备份；把 `SHIPREADY_DATA_DIR` 放在源码目录之外可避免换目录后找不到历史。[启动、升级与恢复指南](docs/DEPLOYMENT.md)。
 
 先选 **健康样例**，再跑 **故障样例**。每条测试能看到预期、实测、截图与相关文件；运行结束后可导出证据报告。刷新不丢失历史（本地 SQLite），样例数据则每次用隔离的浏览器上下文启动。打开「版本对比」，可以选择一次完成的运行为基线，查看真实回归、已修复项及不可比项。
 
@@ -44,4 +46,4 @@ python -m pytest -q
 - [架构](docs/ARCHITECTURE.md) · [接口](docs/API.md) · [执行器](docs/RUNNER.md)
 - [知识检索与 MCP](docs/KNOWLEDGE.md) · [独立 QA](qa/README.md) · [v0.4.0 独立验收](qa/V0.4.0.md) · [v0.3.0 实测报告](qa/V0.3.0.md) · [回归说明](docs/REGRESSION.md) · [路线图](ROADMAP.md)
 
-> 本次发布未启用 GitHub Actions。已运行的独立验收记录在上方 QA 报告；[CI 模板](docs/github-actions-ci.example.yml)仅作为文档提供。
+> 平台和模型验证记录以对应版本的独立 QA 报告为准。[CI 示例](docs/github-actions-ci.example.yml) 不代表某个平台已经通过真实验收。

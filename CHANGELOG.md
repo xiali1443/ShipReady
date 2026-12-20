@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0
+- Guard each local data directory with a process lock so a second instance cannot start recovery on the same history.
+- Make the native launch and local Compose workflows easier to check and diagnose while preserving sandboxed Chromium.
+- Document stable data directories and stopped-service backup, upgrade, and restore procedures. Mock remains the default; no public hosting is enabled.
+
 ## 0.4.0
 - Keep immutable revisions under one registered project; explicitly re-run the latest or a chosen revision.
 - Compare functional evidence across revisions of the same project. Changing or removing a check is not a confirmed fix; cross-revision results without definition provenance are incomparable.

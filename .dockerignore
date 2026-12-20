@@ -1,11 +1,26 @@
-.git
-.env
-.env.*
-.venv
+# Send only documented build inputs to the builder. Local state/config and
+# secret files are never necessary to assemble the application image.
+**
+!Dockerfile
+!requirements.lock
+!frontend/
+frontend/*
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/index.html
+!frontend/tsconfig.json
+!frontend/vite.config.ts
+!frontend/src/
+!frontend/src/**
+!examples/
+examples/*
+!examples/offline-project/
+!examples/offline-project/**
+!shipready/
+!shipready/**
+**/.git
+**/.env*
 **/__pycache__
-var
-frontend/node_modules
-frontend/dist
-*.sqlite*
-
-.shipready_deps
+**/*.py[cod]
+**/*.sqlite*
+**/*.log

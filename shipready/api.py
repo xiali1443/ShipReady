@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__
+from .data_lock import hold_data_directory
 from .db import ACTIVE, TERMINAL, RunStore
 from .projects import (
     AddProjectRevision, CreateProject, MAX_PAYLOAD_BYTES, REVISION,
@@ -488,26 +489,27 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         directory = (data_dir or Path(os.environ.get("SHIPREADY_DATA_DIR", REPO / "var" / "shipready"))).resolve()
-        artifacts = directory / "evidence"
-        artifacts.mkdir(parents=True, exist_ok=True)
-        store = RunStore(directory / "runs.sqlite3")
-        store.initialize()
-        store.recover()
-        projects = ProjectStore(directory / "projects")
-        projects.initialize()
-        app.state.store = store
-        app.state.projects = projects
-        app.state.artifacts = artifacts
-        app.state.tasks = {}
-        app.state.capacity = asyncio.Semaphore(1)
-        try:
-            yield
-        finally:
-            tasks = list(app.state.tasks.values())
-            for task in tasks:
-                task.cancel()
-            if tasks:
-                await asyncio.gather(*tasks, return_exceptions=True)
+        with hold_data_directory(directory):
+            artifacts = directory / "evidence"
+            artifacts.mkdir(parents=True, exist_ok=True)
+            store = RunStore(directory / "runs.sqlite3")
+            store.initialize()
+            store.recover()
+            projects = ProjectStore(directory / "projects")
+            projects.initialize()
+            app.state.store = store
+            app.state.projects = projects
+            app.state.artifacts = artifacts
+            app.state.tasks = {}
+            app.state.capacity = asyncio.Semaphore(1)
+            try:
+                yield
+            finally:
+                tasks = list(app.state.tasks.values())
+                for task in tasks:
+                    task.cancel()
+                if tasks:
+                    await asyncio.gather(*tasks, return_exceptions=True)
 
     app = FastAPI(title="ShipReady", version=__version__, lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])

@@ -1,10 +1,22 @@
 services:
   shipready:
     build: .
+    init: true
+    shm_size: 1gb
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./docker/chromium-seccomp.json
     ports:
-      - "127.0.0.1:7860:7860"
+      - "127.0.0.1:${SHIPREADY_HOST_PORT:-7860}:7860"
     volumes:
       - shipready-data:/app/var/shipready
+    environment:
+      # Use the mounted state and the browser installed in the image, not host paths.
+      SHIPREADY_DATA_DIR: /app/var/shipready
+      PLAYWRIGHT_BROWSERS_PATH: /opt/pw-browsers
+      SHIPREADY_CHROMIUM_EXECUTABLE: ""
     env_file:
       - path: .env
         required: false

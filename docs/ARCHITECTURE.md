@@ -15,8 +15,9 @@ Workbench (Vue) → local FastAPI → per-run queue → workflow
 ```
 
 - The app binds to loopback by default. Start one API worker in this milestone:
-  the durable log is shared, but the executor and its concurrency primitive
-  live in that process. The API rejects arbitrary URLs, shell commands, and
+  the durable log and evidence are local, but the executor and its concurrency
+  primitive live in that process. A process lock on the resolved data directory
+  prevents overlapping startup or recovery. The API rejects arbitrary URLs, shell commands, and
   unknown input fields. The built-in route accepts only the two fixture IDs.
   A separate route accepts local project IDs and optionally an exact revision
   from the project registry. A queued imported run keeps that chosen snapshot
@@ -47,8 +48,13 @@ Workbench (Vue) → local FastAPI → per-run queue → workflow
 ## Persistence
 
 Default directory: `var/shipready` relative to the repository. With
-`SHIPREADY_DATA_DIR`, SQLite and evidence both move to that local directory.
-Use a backed-up volume if preserving run history.
+`SHIPREADY_DATA_DIR`, SQLite, evidence, and project snapshots all use that local
+directory. Back up the entire directory after stopping the service. See
+[startup, upgrade, and restore](DEPLOYMENT.md).
+
+- `.shipready.lock`: persistent lock carrier file. The operating system releases
+  its lock when the process exits. File presence alone does not indicate a
+  running instance; don't remove the carrier file.
 
 - `runs.sqlite3` (SQLite schema version 2): `runs` has the generated ID,
   fixed target, model mode, status, UTC timestamps, cases and sanitized
