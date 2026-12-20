@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
+import FailureReview from './FailureReview.vue'
 import RunComparison from './RunComparison.vue'
 import ProjectImportDialog from './ProjectImportDialog.vue'
 import { api, ApiError, artifactHref, base, isProjectFixture, projectHref, projectIdFromFixture, projectRevisionsHref, runProjectRevision } from './api'
+import { assessFailureEvidence } from './failureAnalysis'
 import type { EvidenceEvent, Fixture, Health, ImportedProject, ModelMode, ProjectRevision, Run, RunFixture, VerificationCase } from './api'
 
 const runs = ref<Run[]>([])
@@ -29,9 +31,13 @@ const run = ref<Run | null>(null)
 const recordedRevision = computed(() => runProjectRevision(run.value))
 const runId = ref('')
 const caseId = ref('')
+const caseFilter = ref<'all' | 'failures'>('all')
+let casePickedManually = false
 const comparing = ref(false)
 const artifact = ref('')
-const failedImage = ref('')
+const failedImages = ref(new Set<string>())
+const loadedImages = ref(new Set<string>())
+const evidenceHeading = ref<HTMLElement>()
 const feedback = ref('')
 const loading = ref(true)
 const connected = ref<boolean | null>(null)
@@ -44,6 +50,7 @@ const selectedFixture = ref<Fixture>('faulty')
 const modelMode = ref<ModelMode>('mock')
 const dialog = ref<HTMLDialogElement>()
 const lightbox = ref<HTMLDialogElement>()
+const lightboxVisible = ref(false)
 const formError = ref('')
 let source: EventSource | undefined
 let poll: number | undefined
@@ -93,11 +100,17 @@ function evidenceName(name: string) { return name.split('/').slice(-1)[0] || nam
 const isImage = (filename: string) => /\.(png|jpe?g|webp|gif)$/i.test(filename)
 const cases = computed(() => run.value?.cases ?? [])
 const currentCase = computed(() => cases.value.find(c => c.id === caseId.value))
+const confirmedFailures = computed(() => {
+  const savedRun = run.value
+  return savedRun ? cases.value.filter(check => assessFailureEvidence(savedRun, check) === 'confirmed') : []
+})
+const shownCases = computed(() => caseFilter.value === 'failures' ? confirmedFailures.value : cases.value)
 const currentEvidence = computed(() => currentCase.value?.evidence ?? [])
 const requirement = computed(() => run.value?.metadata?.requirement_refs?.find(r => r.case_id === caseId.value))
 const modelTriage = computed(() => run.value?.metadata?.model_triage)
 const activeArtifactUrl = computed(() => runId.value && artifact.value ? artifactHref(runId.value, artifact.value) : '')
-const viewImage = computed(() => activeArtifactUrl.value && isImage(artifact.value) && failedImage.value !== activeArtifactUrl.value ? activeArtifactUrl.value : '')
+const viewImage = computed(() => activeArtifactUrl.value && isImage(artifact.value) && !failedImages.value.has(activeArtifactUrl.value) ? activeArtifactUrl.value : '')
+const imageAvailable = computed(() => !!viewImage.value && loadedImages.value.has(viewImage.value))
 const caseCounts = computed(() => ({
   pass: cases.value.filter(c => tone(c.status) === 'pass').length,
   fail: cases.value.filter(c => tone(c.status) === 'fail').length,
@@ -125,17 +138,49 @@ function appendEvent(event: EvidenceEvent) {
   if (!eventBuffer.value.some(e => e.seq !== undefined && event.seq !== undefined ? e.seq === event.seq : e.ts === event.ts && e.type === event.type && e.message === event.message))
     eventBuffer.value = [...eventBuffer.value.slice(-999), event]
 }
-function pickCase(value: VerificationCase) {
-  caseId.value = value.id
-  artifact.value = value.evidence?.find(isImage) ?? value.evidence?.[0] ?? ''
+function pickCase(value?: VerificationCase) {
+  if (caseId.value !== (value?.id || '')) lightbox.value?.close()
+  caseId.value = value?.id ?? ''
+  artifact.value = value?.evidence?.find(isImage) ?? value?.evidence?.[0] ?? ''
+}
+function chooseCase(value: VerificationCase, event: MouseEvent) {
+  casePickedManually = true
+  pickCase(value)
+  // Tapping the list should reveal the selected evidence even when it sits above the viewport.
+  const heading = evidenceHeading.value
+  if (event.detail > 0 && heading && heading.getBoundingClientRect().top < 75) {
+    heading.focus({ preventScroll: true })
+    heading.scrollIntoView({ block: 'start' })
+  }
+}
+function defaultCase() {
+  return confirmedFailures.value[0] ?? (caseFilter.value === 'all' ? cases.value[0] : undefined)
+}
+function setCaseFilter(value: 'all' | 'failures') {
+  caseFilter.value = value
+  if (!shownCases.value.some(item => item.id === caseId.value)) {
+    casePickedManually = false
+    pickCase(defaultCase())
+  }
+}
+function showRunDetails() {
+  comparing.value = false
+  if (!shownCases.value.some(item => item.id === caseId.value)) pickCase(defaultCase())
+}
+function imageLoaded(event: Event) {
+  const image = event.currentTarget as HTMLImageElement
+  const url = image.getAttribute('src')
+  if (url && image.naturalWidth > 0) loadedImages.value = new Set(loadedImages.value).add(url)
+}
+function imageBroken(event: Event) {
+  const url = (event.currentTarget as HTMLImageElement).getAttribute('src')
+  if (!url) return
+  failedImages.value = new Set(failedImages.value).add(url)
+  if (url === activeArtifactUrl.value) lightbox.value?.close()
 }
 function displayComparedCase(id: string) {
-  const selected = cases.value.find(c => c.id === id)
-  if (selected) pickCase(selected)
-  else {
-    caseId.value = ''
-    artifact.value = ''
-  }
+  casePickedManually = true
+  pickCase(cases.value.find(c => c.id === id))
 }
 function updateRun(snapshot: Run) {
   // A request issued before cancellation may resolve after the terminal snapshot.
@@ -145,14 +190,10 @@ function updateRun(snapshot: Run) {
   if (pos >= 0) runs.value = runs.value.map((item, i) => i === pos ? snapshot : item)
   else runs.value = [snapshot, ...runs.value]
   snapshot.events?.forEach(appendEvent)
-  const old = snapshot.cases?.find(c => c.id === caseId.value)
-  if (old && !artifact.value) artifact.value = old.evidence?.find(isImage) ?? old.evidence?.[0] ?? ''
-  if (!old && snapshot.cases?.length) {
-    pickCase(snapshot.cases.find(c => tone(c.status) === 'fail') ?? snapshot.cases[0])
-  } else if (!old) {
-    caseId.value = ''
-    artifact.value = ''
-  }
+  const old = (comparing.value ? cases.value : shownCases.value).find(c => c.id === caseId.value)
+  const preferred = confirmedFailures.value[0]
+  if (!old || (!casePickedManually && preferred && preferred.id !== old.id)) pickCase(defaultCase())
+  else if (!old.evidence?.includes(artifact.value)) pickCase(old)
   if (!isActive(snapshot.status)) stopStream()
 }
 
@@ -205,10 +246,14 @@ async function selectRun(id: string, seed?: Run) {
   stopStream()
   runId.value = id
   comparing.value = false
+  caseFilter.value = 'all'
+  casePickedManually = false
   run.value = null
   caseId.value = ''
   artifact.value = ''
-  failedImage.value = ''
+  failedImages.value = new Set()
+  loadedImages.value = new Set()
+  lightbox.value?.close()
   eventBuffer.value = []
   feedback.value = ''
   const existing = seed ?? runs.value.find(item => item.id === id)
@@ -352,7 +397,11 @@ async function cancel() {
   } catch (error) { feedback.value = errorText(error) }
   finally { cancelling.value = false }
 }
-function expandImage() { if (viewImage.value) lightbox.value?.showModal() }
+function expandImage() {
+  if (!imageAvailable.value || !lightbox.value || lightbox.value.open) return
+  lightboxVisible.value = true
+  lightbox.value.showModal()
+}
 
 onMounted(() => void load())
 onUnmounted(() => { ++revision; ++historyRequest; stopStream() })
@@ -442,7 +491,7 @@ onUnmounted(() => { ++revision; ++historyRequest; stopStream() })
               <span class="badge status-badge" :data-tone="tone(run.status)" aria-live="polite"><i></i>{{ statusLabel(run.status) }}</span>
             </div>
             <div v-if="recordedRevision" class="run-revision"><span>本次运行版本</span><code :title="recordedRevision">{{ recordedRevision.slice(0, 12) }}</code><span v-if="latestRevision && recordedRevision !== latestRevision.revision" class="badge">历史版本</span></div>
-            <div class="mode-line"><Icon :name="run.model_mode === 'live' ? 'pulse' : 'info'" :size="15"/><strong>{{ modeText }}</strong><span>{{ isProjectFixture(run.fixture) ? '本地项目执行确定性功能检查，不调用外部模型。' : run.model_mode === 'live' ? '模型生成的内容须由运行证据验证。' : '模型推理使用模拟提供方，浏览器验收照常执行。' }}</span></div>
+            <div class="mode-line"><Icon :name="run.model_mode === 'live' ? 'pulse' : 'info'" :size="15"/><strong>{{ modeText }}</strong><span>{{ isProjectFixture(run.fixture) ? '本地项目执行确定性功能检查，不调用外部模型。' : run.model_mode === 'live' ? '模型仅辅助分类，不改变浏览器的验收结论。' : '不连接外部模型，浏览器仍执行真实功能检查。' }}</span></div>
           </section>
 
           <div class="stats" aria-label="验收计数">
@@ -453,43 +502,68 @@ onUnmounted(() => { ++revision; ++historyRequest; stopStream() })
           </div>
 
           <div v-if="reportReady" class="view-switch" aria-label="运行视图">
-            <button type="button" :aria-pressed="!comparing" @click="comparing = false"><Icon name="file" :size="14"/>运行详情</button>
+            <button type="button" :aria-pressed="!comparing" @click="showRunDetails"><Icon name="file" :size="14"/>运行详情</button>
             <button type="button" :aria-pressed="comparing" @click="comparing = true"><Icon name="layers" :size="14"/>版本对比</button>
           </div>
           <RunComparison v-if="comparing && reportReady" :run="run" :runs="runs" :project-name="activeProject?.name" :project-revisions="revisions" @select-case="displayComparedCase"/>
           <template v-else>
-          <section class="surface evidence-surface" aria-label="原始验收证据">
-            <div class="surface-head">
-              <div class="surface-title"><Icon name="monitor" :size="17"/> <h2>执行证据</h2></div>
-              <span class="subtle-label" v-if="currentCase">{{ currentCase.id }}</span>
-              <button v-if="viewImage" type="button" class="button icon-button expand-button" title="放大截图" aria-label="放大截图" @click="expandImage"><Icon name="expand" :size="15"/></button>
+          <div v-if="cases.length" class="case-filter-bar">
+            <div class="case-filter" role="group" aria-label="筛选验收清单">
+              <button type="button" aria-controls="visible-case-list" :aria-pressed="caseFilter === 'all'" @click="setCaseFilter('all')">全部验收项 <span aria-hidden="true">{{ cases.length }}</span></button>
+              <button type="button" aria-controls="visible-case-list" :aria-pressed="caseFilter === 'failures'" @click="setCaseFilter('failures')">失败项 <span aria-hidden="true">{{ confirmedFailures.length }}</span></button>
             </div>
-            <div class="viewer">
-              <div class="browser-bar"><span class="browser-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="mono"><Icon name="picture" :size="13"/> {{ selectedArtifact }}</span></div>
-              <div class="screen-view" v-if="viewImage"><img :key="viewImage" :src="viewImage" :alt="'运行截图：' + selectedArtifact" @error="failedImage = activeArtifactUrl"></div>
-              <div v-else-if="artifact" class="viewer-empty"><span class="empty-icon"><Icon name="file" :size="23"/></span><strong>{{ isImage(artifact) ? '无法加载截图预览' : '该证据没有图像预览' }}</strong><a class="text-link" :href="artifactHref(run.id, artifact)" target="_blank" rel="noopener">打开原始文件 <Icon name="arrow" :size="13"/></a></div>
-              <div v-else class="viewer-empty">
-                <span class="empty-icon"><Icon :name="isActive(run.status) ? 'clock' : 'picture'" :size="23"/></span>
-                <strong>{{ isActive(run.status) ? '等待执行证据' : '这个验收项没有截图' }}</strong>
-                <p>{{ isActive(run.status) ? '运行产生文件后会在这里显示。' : '可查看右侧断言、实际结果和事件记录。' }}</p>
+            <p class="case-filter-caption" aria-live="polite">{{ caseFilter === 'failures' ? '仅显示有留存截图及观察记录的失败项。' : currentCase ? '正在查看：' + currentCase.title : '' }}</p>
+          </div>
+          <section class="surface evidence-surface" aria-label="原始验收证据">
+            <div class="surface-head evidence-head">
+              <div class="surface-title"><Icon name="monitor" :size="17"/> <h2 ref="evidenceHeading" id="execution-evidence" tabindex="-1">执行证据</h2></div>
+              <span v-if="currentCase" class="subtle-label evidence-case-id">{{ currentCase.id }}</span>
+              <div v-if="imageAvailable" class="screenshot-actions">
+                <button type="button" class="button button-quiet" aria-label="放大截图" @click="expandImage"><Icon name="expand" :size="14"/> 放大截图</button>
+                <a class="button button-quiet" :href="viewImage" target="_blank" rel="noopener noreferrer"><Icon name="arrow" :size="14"/> 打开原始截图</a>
               </div>
             </div>
-            <div v-if="currentEvidence.length" class="evidence-list" aria-label="证据文件">
-              <button v-for="item in currentEvidence" :key="item" type="button" class="evidence-pill" :aria-pressed="artifact === item" @click="artifact = item"><Icon :name="isImage(item) ? 'picture' : 'file'" :size="14"/>{{ evidenceName(item) }}</button>
+            <div class="evidence-review-grid" :class="{ 'has-case': !!currentCase }">
+              <div class="evidence-visual">
+                <div class="viewer">
+                  <div class="browser-bar"><span class="browser-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="mono"><Icon name="picture" :size="13"/> {{ selectedArtifact }}</span></div>
+                  <div v-if="viewImage" class="screen-view">
+                    <button type="button" class="screenshot-tile" aria-label="查看截图大图" :disabled="!imageAvailable" @click="expandImage">
+                      <img :key="viewImage" :src="viewImage" :alt="'运行截图：' + selectedArtifact" @load="imageLoaded" @error="imageBroken">
+                    </button>
+                  </div>
+                  <div v-else-if="artifact" class="viewer-empty" role="status">
+                    <span class="empty-icon"><Icon name="file" :size="23"/></span>
+                    <strong>{{ isImage(artifact) ? '无法加载截图预览' : currentEvidence.some(isImage) ? '该证据没有图像预览' : '这个验收项没有截图' }}</strong>
+                    <p v-if="isImage(artifact)">此截图可能已移动或损坏。可查看已保存的断言与其他证据。</p>
+                    <a v-else class="text-link" :href="artifactHref(run.id, artifact)" target="_blank" rel="noopener noreferrer">打开原始文件 <Icon name="arrow" :size="13"/></a>
+                  </div>
+                  <div v-else class="viewer-empty" role="status">
+                    <span class="empty-icon"><Icon :name="isActive(run.status) ? 'clock' : 'picture'" :size="23"/></span>
+                    <strong>{{ isActive(run.status) ? '等待执行证据' : currentCase ? '这个验收项没有截图' : '没有选中的验收项' }}</strong>
+                    <p>{{ isActive(run.status) ? '运行产生文件后会在这里显示。' : currentCase ? '可查看此处记录的预期和实际结果。' : '切换筛选条件或从验收清单中选择一项。' }}</p>
+                  </div>
+                </div>
+                <p v-if="imageAvailable" class="saved-screenshot-note"><Icon name="info" :size="13"/> 浏览器留存截图。本页不重新校验文件内容。</p>
+                <div v-if="currentEvidence.length" class="evidence-list" aria-label="证据文件">
+                  <button v-for="item in currentEvidence" :key="item" type="button" class="evidence-pill" :aria-pressed="artifact === item" @click="artifact = item"><Icon :name="isImage(item) ? 'picture' : 'file'" :size="14"/>{{ evidenceName(item) }}</button>
+                </div>
+              </div>
+              <FailureReview v-if="currentCase" :run="run" :check="currentCase" :status-label="statusLabel(currentCase.status)" :status-tone="tone(currentCase.status)"/>
             </div>
           </section>
           <section class="surface cases-surface" aria-label="验收项列表">
-            <div class="surface-head"><div class="surface-title"><Icon name="list" :size="17"/> <h2>验收清单</h2></div><span class="subtle-label">{{ cases.length }} 项 <template v-if="caseCounts.other">· {{ caseCounts.other }} 项待定或受阻</template></span></div>
-            <div v-if="cases.length" class="case-list">
-              <button v-for="item in cases" :key="item.id" type="button" class="case-row" :class="{ selected: caseId === item.id }"
-                :aria-pressed="caseId === item.id" @click="pickCase(item)">
+            <div class="surface-head"><div class="surface-title"><Icon name="list" :size="17"/> <h2>验收清单</h2></div><span class="subtle-label">{{ shownCases.length }} 项 <template v-if="caseFilter === 'all' && caseCounts.other">· {{ caseCounts.other }} 项待定或受阻</template></span><a v-if="currentCase" class="text-link case-evidence-jump" href="#execution-evidence">查看当前证据</a></div>
+            <div v-if="shownCases.length" id="visible-case-list" class="case-list">
+              <button v-for="item in shownCases" :key="item.id" type="button" class="case-row" :class="{ selected: caseId === item.id }"
+                :aria-pressed="caseId === item.id" @click="chooseCase(item, $event)">
                 <span class="case-dot" :data-tone="tone(item.status)"><Icon :name="tone(item.status) === 'pass' ? 'mark' : tone(item.status) === 'fail' ? 'x' : 'clock'" :size="13"/></span>
                 <span class="case-name">{{ item.title }}</span>
                 <span class="badge" :data-tone="tone(item.status)">{{ statusLabel(item.status) }}</span>
                 <Icon name="chevron" :size="14" class="case-chevron"/>
               </button>
             </div>
-            <div v-else class="empty-inline">{{ isActive(run.status) ? '正在准备验收项…' : '本次运行没有可展示的验收项。' }}</div>
+            <div v-else id="visible-case-list" class="empty-inline" role="status">{{ isActive(run.status) ? '正在准备验收项…' : caseFilter === 'failures' ? '本次运行没有已确认的失败项。' : '本次运行没有可展示的验收项。' }}</div>
           </section>
           </template>
         </template>
@@ -522,14 +596,14 @@ onUnmounted(() => { ++revision; ++historyRequest; stopStream() })
 
       <aside class="inspector" aria-label="验收详情和事件">
         <section class="inspector-section">
-          <div class="aside-head"><Icon name="file" :size="17"/> <h2>断言详情</h2></div>
-          <div v-if="currentCase" class="assertions">
+          <div class="aside-head"><Icon :name="comparing ? 'file' : 'info'" :size="17"/> <h2>{{ comparing ? '断言详情' : '运行摘要' }}</h2></div>
+          <div v-if="comparing && currentCase" class="assertions">
             <strong class="assertion-title">{{ currentCase.title }}</strong>
             <dl><dt>预期结果</dt><dd>{{ currentCase.expected || '未记录' }}</dd><dt>实际结果</dt><dd>{{ currentCase.actual || '未记录' }}</dd>
               <template v-if="requirement"><dt>对应需求 · {{ requirement.requirement_id }}</dt><dd class="mono">{{ requirement.source }}:{{ requirement.start_line }}–{{ requirement.end_line }}</dd></template>
             </dl>
           </div>
-          <p v-else class="aside-empty">选择一个验收项，查看预期与实际结果。</p>
+          <p v-else class="aside-empty">{{ comparing ? '选择一个对比项，查看当前版本的实际结果。' : currentCase ? '断言和失败分析显示在截图旁。' : '运行后可查看浏览器证据与交付报告。' }}</p>
           <p v-if="run?.error || run?.error_message" class="error-inline" role="status">{{ run?.error || run?.error_message }}</p>
           <p v-if="modelTriage" class="aside-empty">模型辅助诊断：{{ modelTriage.status || '未记录' }}
             <template v-if="modelTriage.calls !== undefined"> · {{ modelTriage.calls }} 次调用</template>
@@ -600,9 +674,15 @@ onUnmounted(() => { ++revision; ++historyRequest; stopStream() })
         </div>
       </form>
     </dialog>
-    <dialog ref="lightbox" class="dialog lightbox" aria-labelledby="artifact-title">
-      <div class="dialog-head"><h2 id="artifact-title">{{ selectedArtifact }}</h2><button type="button" class="button icon-button" aria-label="关闭预览" @click="lightbox?.close()"><Icon name="x" :size="19"/></button></div>
-      <img v-if="viewImage" :src="viewImage" :alt="'运行截图：' + selectedArtifact">
+    <dialog ref="lightbox" class="dialog lightbox" aria-labelledby="artifact-title" aria-describedby="artifact-caption" @close="lightboxVisible = !!lightbox?.open">
+      <div class="dialog-head">
+        <div><h2 id="artifact-title">截图预览</h2><p id="artifact-caption" class="lightbox-caption mono">{{ selectedArtifact }}</p></div>
+        <div class="screenshot-actions">
+          <a v-if="imageAvailable" class="button button-quiet" :href="viewImage" target="_blank" rel="noopener noreferrer" aria-label="在新标签页打开原始截图"><Icon name="arrow" :size="13"/> 打开原图</a>
+          <button type="button" class="button icon-button" aria-label="关闭预览" autofocus @click="lightbox?.close()"><Icon name="x" :size="19"/></button>
+        </div>
+      </div>
+      <img v-if="lightboxVisible && viewImage" :src="viewImage" :alt="'运行截图：' + selectedArtifact" @error="imageBroken">
     </dialog>
   </div>
 </template>

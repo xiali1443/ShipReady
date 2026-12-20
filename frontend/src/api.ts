@@ -29,11 +29,22 @@ export interface VerificationCase {
   evidence?: string[]
 }
 export interface RequirementRef { case_id: string; requirement_id: string; source: string; start_line: number; end_line: number }
+export interface EvidenceManifestFile { filename: string; bytes: number; sha256: string }
+export interface ModelAdvisoryIssue { case_id: string; priority: string; category: string }
+export interface ModelTriage {
+  status?: string
+  functional_status?: string
+  calls?: number
+  input_tokens?: number
+  output_tokens?: number
+  issues?: ModelAdvisoryIssue[]
+}
 export interface RunMetadata {
   fixture_revision?: string
   project?: { id: string; name: string; revision: string }
   requirement_refs?: RequirementRef[]
-  model_triage?: { status?: string; functional_status?: string; calls?: number; input_tokens?: number; output_tokens?: number }
+  evidence_manifest?: EvidenceManifestFile[]
+  model_triage?: ModelTriage
 }
 export interface Run {
   id: string

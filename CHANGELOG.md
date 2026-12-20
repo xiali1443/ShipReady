@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0
+- Make measured failures easier to review in the workbench, with their expected and observed results, original browser evidence, and screenshot inspection.
+- Keep troubleshooting rooted in local case results and evidence. Optional live-model priority and category labels remain advisory and separate.
+- Document the first run, report formats, same-project regression comparisons, and supported local startup paths.
+
 ## 0.5.0
 - Guard each local data directory with a process lock so a second instance cannot start recovery on the same history.
 - Make the native launch and local Compose workflows easier to check and diagnose while preserving sandboxed Chromium.

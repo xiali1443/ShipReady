@@ -7,7 +7,7 @@ ShipReady 是本机单用户工作台。GitHub Release 提供源码和启动脚�
 | 环境 | 启动 | 停止 |
 | --- | --- | --- |
 | Windows | 安装 Python 3.12 与 Node.js 22.12+（含 npm），解压后双击 `Start-ShipReady.cmd`。也可在 PowerShell 中运行 `.\Start-ShipReady.cmd` 查看启动输出。 | 保持启动终端运行。按 Ctrl+C，等进程完全退出。 |
-| Linux / macOS | 在源码目录运行 `./start.sh`，使用 Python 3.12 与 Node.js 22.12+（含 npm）。Linux 若提示浏览器缺少系统库，见 [Playwright 系统依赖说明](https://playwright.dev/python/docs/browsers#install-system-dependencies)。 | 按 Ctrl+C，等进程完全退出。 |
+| Linux / macOS | 在源码目录运行 `bash ./start.sh`，使用 Python 3.12 与 Node.js 22.12+（含 npm）。Linux 若提示浏览器缺少系统库，见 [Playwright 系统依赖说明](https://playwright.dev/python/docs/browsers#install-system-dependencies)。 | 按 Ctrl+C，等进程完全退出。 |
 | Docker Compose | 使用 Linux 容器，运行 `docker compose up --build --wait`。前提和检查命令见 [容器说明](CONTAINER.md)。 | 用 `docker compose down`。**不要加 `-v`**，否则会删除用于保存数据的命名卷。 |
 
 打开 [http://127.0.0.1:7860](http://127.0.0.1:7860)。第一次从源码启动时会安装依赖；Docker 第一次会构建镜像。开发依赖、浏览器和前端资源准备完成，不等于业务已经验收。先在默认 Mock 模式跑「健康样例」，确认运行结束、报告能打开并看到截图。支持入口与实际验证范围不同，请查对应版本的 QA 记录。
@@ -29,7 +29,7 @@ $env:SHIPREADY_DATA_DIR = Join-Path $env:LOCALAPPDATA "ShipReady\data"
 
 ```bash
 export SHIPREADY_DATA_DIR="$HOME/shipready-data"
-./start.sh
+bash ./start.sh
 ```
 
 这两种环境变量命令仅影响当前终端及其子进程；以后从另一个终端启动时，要重新设置同一路径，或者将本机数据路径写入被 Git 忽略的 `.env`。如果旧版已有历史，应在停掉旧服务后，把旧数据目录的**全部内容**复制到新的空目录，再让新版指向它。只复制 SQLite 文件会漏掉项目和证据附件。不要把数据目录设在跨机器共享或同步的文件夹。

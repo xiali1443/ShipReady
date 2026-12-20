@@ -1,0 +1,28 @@
+{
+  "passed": true,
+  "version": "1.0.0",
+  "chromium": "158.0.8127.0",
+  "run_ids": {
+    "good": "11bf8c64c9a042bdb62ae64c57881bc5",
+    "faulty": "9f0a75e710844288ba096dd950d53ba8",
+    "imported": "c22131104d24496986db9ad8fba1ab86"
+  },
+  "built_in_faulty_failures": 6,
+  "imported_failures": 3,
+  "checked": [
+    "fresh and all-pass UI has no failure analysis",
+    "first measured failing assertion selected",
+    "expectation, observation and local checklist tied to one assertion",
+    "filter by failed/all and switch screenshot by case",
+    "native keyboard focus, Escape and screenshot decoding",
+    "simulated 404 fallback preserved original evidence and verdict",
+    "same real review for imported offline project",
+    "no horizontal overflow at 1440px and 390px"
+  ],
+  "screenshots": [
+    "failure-desktop.png",
+    "failure-mobile.png"
+  ],
+  "page_errors": [],
+  "model_used": false
+}

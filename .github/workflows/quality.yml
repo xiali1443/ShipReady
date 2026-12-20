@@ -32,7 +32,19 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - run: npm ci --no-audit && npm run build
         working-directory: frontend
+      - run: node --test frontend/qa/failure_analysis.test.mjs
       - run: python -m pytest -q
+      - name: Review failure screenshots and analysis in real workbench
+        run: python -m qa.failure_review_smoke --out qa-review.json --artifacts qa-review-images
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: qualification-review
+          path: |
+            qa-review.json
+            qa-review-images/
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Replay real browser evidence after upgrade and backup restore
         run: >-
           python -m qa.upgrade_restore_smoke
