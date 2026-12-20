@@ -38,35 +38,71 @@ class RunStore:
             con.close()
 
     def initialize(self) -> None:
+        """Upgrade old run history transactionally, leaving event identities unchanged."""
         self.filepath.parent.mkdir(parents=True, exist_ok=True)
         with self._open() as con:
             con.execute("PRAGMA journal_mode = WAL")
-            version = con.execute("PRAGMA user_version").fetchone()[0]
-            if version > 1:
-                raise RuntimeError("Run database was created by a newer ShipReady version.")
-            con.executescript("""
-                CREATE TABLE IF NOT EXISTS runs (
-                    id TEXT PRIMARY KEY,
-                    fixture TEXT NOT NULL CHECK(fixture IN ('good','faulty')),
-                    model_mode TEXT NOT NULL CHECK(model_mode IN ('mock','live')),
-                    status TEXT NOT NULL CHECK(status IN (
-                        'QUEUED','RUNNING','PASS','FAIL','PARTIAL',
-                        'BLOCKED','UNVERIFIED','CANCELLED'
-                    )),
-                    created_at TEXT NOT NULL,
-                    finished_at TEXT,
-                    cases_json TEXT NOT NULL DEFAULT '[]',
-                    metadata_json TEXT NOT NULL DEFAULT '{}'
-                );
-                CREATE INDEX IF NOT EXISTS runs_created_idx ON runs(created_at DESC, id DESC);
-                CREATE TABLE IF NOT EXISTS run_events (
-                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
-                    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
-                    payload_json TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS events_run_idx ON run_events(run_id, seq);
-                PRAGMA user_version = 1;
-            """)
+            con.execute("PRAGMA foreign_keys = OFF")
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                version = con.execute("PRAGMA user_version").fetchone()[0]
+                if version > 2:
+                    raise RuntimeError("Run database was created by a newer ShipReady version.")
+                existing = con.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='runs'"
+                ).fetchone()
+                if version < 2 and existing:
+                    self._create_runs(con, "runs_v2")
+                    columns = "id,fixture,model_mode,status,created_at,finished_at,cases_json,metadata_json"
+                    con.execute(f"INSERT INTO runs_v2 ({columns}) SELECT {columns} FROM runs")
+                    con.execute("DROP TABLE runs")
+                    con.execute("ALTER TABLE runs_v2 RENAME TO runs")
+                elif not existing:
+                    self._create_runs(con, "runs")
+                if version < 2 or not existing:
+                    con.execute("CREATE INDEX IF NOT EXISTS runs_created_idx ON runs(created_at DESC, id DESC)")
+                    con.execute("""
+                        CREATE TABLE IF NOT EXISTS run_events (
+                            seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                            run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+                            payload_json TEXT NOT NULL
+                        )
+                    """)
+                    con.execute("CREATE INDEX IF NOT EXISTS events_run_idx ON run_events(run_id, seq)")
+                    if con.execute("PRAGMA foreign_key_check").fetchone():
+                        raise RuntimeError("Run migration would leave inconsistent history. The database was not changed.")
+                    con.execute("PRAGMA user_version = 2")
+                con.commit()
+            except BaseException:
+                con.rollback()
+                raise
+            finally:
+                con.execute("PRAGMA foreign_keys = ON")
+
+    @staticmethod
+    def _create_runs(con: sqlite3.Connection, table: str) -> None:
+        if table not in {"runs", "runs_v2"}:
+            raise ValueError("Internal run table identifier")
+        con.execute(f"""
+            CREATE TABLE {table} (
+                id TEXT PRIMARY KEY,
+                fixture TEXT NOT NULL CHECK(
+                    fixture IN ('good','faulty') OR
+                    (length(fixture)=40 AND substr(fixture,1,8)='project:'
+                     AND substr(fixture,9) NOT GLOB '*[^0-9a-f]*')
+                ),
+                model_mode TEXT NOT NULL CHECK(model_mode IN ('mock','live')
+                    AND (fixture IN ('good','faulty') OR model_mode='mock')),
+                status TEXT NOT NULL CHECK(status IN (
+                    'QUEUED','RUNNING','PASS','FAIL','PARTIAL',
+                    'BLOCKED','UNVERIFIED','CANCELLED'
+                )),
+                created_at TEXT NOT NULL,
+                finished_at TEXT,
+                cases_json TEXT NOT NULL DEFAULT '[]',
+                metadata_json TEXT NOT NULL DEFAULT '{{}}'
+            )
+        """)
 
     @staticmethod
     def _event(con: sqlite3.Connection, run_id: str, event: dict[str, Any]) -> None:

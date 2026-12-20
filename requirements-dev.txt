@@ -1,3 +1,4 @@
 -r requirements.lock
 pytest>=8,<10
 pytest-asyncio>=0.25,<2
+pypdf>=5,<8

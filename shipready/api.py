@@ -21,11 +21,12 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__
 from .db import ACTIVE, TERMINAL, RunStore
+from .projects import CreateProject, MAX_PAYLOAD_BYTES, ProjectLimitError, ProjectSnapshotError, ProjectStore
 
 LOGGER = logging.getLogger("shipready.api")
 REPO = Path(__file__).resolve().parent.parent
@@ -51,6 +52,7 @@ STATUS_ALIASES = {
     "CANCELED": "CANCELLED", "SKIPPED": "UNVERIFIED",
 }
 Verify = Callable[[str, str, Path, Callable[[dict[str, Any]], None]], Awaitable[dict[str, Any]]]
+VerifyProject = Callable[[dict[str, Any], Path, Callable[[dict[str, Any]], None]], Awaitable[dict[str, Any]]]
 
 
 class NewRun(BaseModel):
@@ -81,7 +83,55 @@ def _scrub(value: Any, max_len: int = 1500) -> str:
         secret = os.environ.get(key, "").strip()
         if secret:
             value = value.replace(secret, "[redacted]")
-    return value[:max_len]
+    return value[:max_len].encode("utf-8", errors="replace").decode("utf-8")
+
+
+def _validation_errors(exc: RequestValidationError | ValidationError) -> list[dict[str, Any]]:
+    return [
+        {"loc": [part if isinstance(part, int) else _scrub(part, 100) for part in item["loc"]],
+         "msg": item["msg"], "type": item["type"]}
+        for item in exc.errors()
+    ]
+
+
+async def _bounded_json(request: Request, limit: int, *, empty_ok: bool = False) -> Any:
+    """Read a UTF-8 JSON body with a cap even when Content-Length is absent."""
+    declared = request.headers.get("content-length")
+    if declared is not None:
+        try:
+            size = int(declared)
+        except ValueError:
+            raise HTTPException(400, "Invalid Content-Length.") from None
+        if size < 0:
+            raise HTTPException(400, "Invalid Content-Length.")
+        if size > limit:
+            raise HTTPException(413, "Request body is too large.")
+    body = bytearray()
+    try:
+        async with asyncio.timeout(15):
+            async for chunk in request.stream():
+                if len(body) + len(chunk) > limit:
+                    raise HTTPException(413, "Request body is too large.")
+                body.extend(chunk)
+    except TimeoutError:
+        raise HTTPException(408, "Request body took too long to arrive.") from None
+    if not body and empty_ok:
+        return {}
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise HTTPException(415, "This endpoint accepts an application/json request body.")
+
+    def unique_pairs(pairs: list[tuple[Any, Any]]) -> dict[str, Any]:
+        data: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in data:
+                raise ValueError("Duplicate JSON property")
+            data[key] = value
+        return data
+
+    try:
+        return json.loads(body.decode("utf-8"), object_pairs_hook=unique_pairs)
+    except (ValueError, RecursionError):
+        raise HTTPException(422, "Request body must contain valid UTF-8 JSON without duplicate fields.") from None
 
 
 def _event(event: Any) -> dict[str, Any]:
@@ -353,6 +403,11 @@ async def _default_verify(fixture: str, model_mode: str, evidence_dir: Path, emi
     return await run_verification(fixture, model_mode, evidence_dir, emit)
 
 
+async def _default_project_verify(project: dict[str, Any], evidence_dir: Path, emit: Callable) -> dict:
+    from .project_flow import run_project_verification
+    return await run_project_verification(project, evidence_dir, emit)
+
+
 def _run_report(run: dict[str, Any]) -> str:
     e = lambda s: escape(str(s), quote=True)
     rows = []
@@ -398,8 +453,14 @@ def _run_report(run: dict[str, Any]) -> str:
 <details><summary>Run activity</summary><ol>{timeline}</ol></details></html>"""
 
 
-def create_app(*, data_dir: Path | None = None, verifier: Verify | None = None) -> FastAPI:
+def create_app(
+    *,
+    data_dir: Path | None = None,
+    verifier: Verify | None = None,
+    project_verifier: VerifyProject | None = None,
+) -> FastAPI:
     verify = verifier or _default_verify
+    verify_project = project_verifier or _default_project_verify
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -409,7 +470,10 @@ def create_app(*, data_dir: Path | None = None, verifier: Verify | None = None) 
         store = RunStore(directory / "runs.sqlite3")
         store.initialize()
         store.recover()
+        projects = ProjectStore(directory / "projects")
+        projects.initialize()
         app.state.store = store
+        app.state.projects = projects
         app.state.artifacts = artifacts
         app.state.tasks = {}
         app.state.capacity = asyncio.Semaphore(1)
@@ -428,12 +492,7 @@ def create_app(*, data_dir: Path | None = None, verifier: Verify | None = None) 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
         # Pydantic includes the supplied value by default. Never reflect it.
-        errors = [
-            {"loc": [part if isinstance(part, int) else _scrub(part, 100) for part in item["loc"]],
-             "msg": item["msg"], "type": item["type"]}
-            for item in exc.errors()
-        ]
-        return JSONResponse({"detail": errors}, status_code=422)
+        return JSONResponse({"detail": _validation_errors(exc)}, status_code=422)
 
     @app.middleware("http")
     async def local_api(request: Request, call_next: Callable):
@@ -459,7 +518,9 @@ def create_app(*, data_dir: Path | None = None, verifier: Verify | None = None) 
             raise HTTPException(404, "Run not found.")
         return found
 
-    async def execute(run_id: str, fixture: str, model_mode: str) -> None:
+    async def execute(
+        run_id: str, fixture: str, model_mode: str, project: dict[str, Any] | None = None,
+    ) -> None:
         store: RunStore = app.state.store
         count = 0
         loop = asyncio.get_running_loop()
@@ -487,14 +548,25 @@ def create_app(*, data_dir: Path | None = None, verifier: Verify | None = None) 
                     return
                 path = app.state.artifacts / run_id
                 path.mkdir(exist_ok=False)
-                from .runner import fixture_revision
-                try:
-                    revision = fixture_revision(fixture)
-                except OSError:
-                    revision = None
-                result = await asyncio.wait_for(verify(fixture, model_mode, path, emit), timeout=180)
+                revision = None
+                if project is None:
+                    from .runner import fixture_revision
+                    try:
+                        revision = fixture_revision(fixture)
+                    except OSError:
+                        pass
+                    pending = verify(fixture, model_mode, path, emit)
+                else:
+                    pending = verify_project(project, path, emit)
+                result = await asyncio.wait_for(pending, timeout=180)
                 status, cases, metadata = _normalize(result, path, model_mode)
-                _save_fixture_revision(metadata, path, revision)
+                if project is None:
+                    _save_fixture_revision(metadata, path, revision)
+                else:
+                    metadata["fixture_revision"] = project["revision"]
+                    metadata["project"] = {
+                        "id": project["id"], "name": _scrub(project["name"], 100), "revision": project["revision"],
+                    }
                 store.finish(run_id, status, cases, f"Run finished: {status}.", metadata)
         except asyncio.CancelledError:
             store.finish(run_id, "CANCELLED", [], "Run cancelled before completion.")
@@ -515,15 +587,71 @@ def create_app(*, data_dir: Path | None = None, verifier: Verify | None = None) 
             "live_configured": _live_configured(),
         }
 
-    @app.post("/api/runs", status_code=202)
-    async def create_run(body: NewRun, request: Request) -> dict[str, Any]:
+    def queue_run(
+        request: Request, fixture: str, model_mode: str, project: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         if len(request.app.state.tasks) >= MAX_ACTIVE:
             raise HTTPException(429, "Too many queued runs. Wait for one to finish.")
         run_id = uuid4().hex
         store: RunStore = request.app.state.store
-        store.create(run_id, body.fixture, body.model_mode)
-        request.app.state.tasks[run_id] = asyncio.create_task(execute(run_id, body.fixture, body.model_mode))
+        store.create(run_id, fixture, model_mode)
+        request.app.state.tasks[run_id] = asyncio.create_task(execute(run_id, fixture, model_mode, project))
         return require_run(request, run_id)
+
+    @app.post("/api/runs", status_code=202)
+    async def create_run(body: NewRun, request: Request) -> dict[str, Any]:
+        return queue_run(request, body.fixture, body.model_mode)
+
+    @app.get("/api/projects")
+    def list_projects(
+        request: Request, limit: int = Query(100, ge=1, le=100), offset: int = Query(0, ge=0),
+    ) -> list[dict[str, Any]]:
+        return request.app.state.projects.list(limit, offset)
+
+    @app.post(
+        "/api/projects", status_code=201,
+        summary="Register an immutable local single-file HTML project",
+        description="Accepts only the bounded declarative HTML and functional check payload described in docs/API.md.",
+    )
+    async def register_project(request: Request) -> dict[str, Any]:
+        if request.query_params:
+            raise HTTPException(422, "This endpoint takes no query options.")
+        incoming = await _bounded_json(request, MAX_PAYLOAD_BYTES)
+        try:
+            definition = CreateProject.model_validate(incoming)
+        except ValidationError as exc:
+            raise HTTPException(422, _validation_errors(exc)) from None
+        try:
+            return request.app.state.projects.create(definition)
+        except ProjectLimitError:
+            raise HTTPException(409, "The local project registry is full.") from None
+        except (ProjectSnapshotError, OSError):
+            raise HTTPException(500, "Could not save the local project snapshot.") from None
+
+    @app.get("/api/projects/{project_id}")
+    def project_detail(project_id: str, request: Request) -> dict[str, Any]:
+        try:
+            metadata = request.app.state.projects.metadata(project_id)
+        except ProjectSnapshotError:
+            raise HTTPException(409, "The local project metadata cannot be verified.") from None
+        if metadata is None:
+            raise HTTPException(404, "Project not found.")
+        return metadata
+
+    @app.post("/api/projects/{project_id}/runs", status_code=202)
+    async def run_project(project_id: str, request: Request) -> dict[str, Any]:
+        if request.query_params:
+            raise HTTPException(422, "This endpoint takes no query options.")
+        incoming = await _bounded_json(request, 1024, empty_ok=True)
+        if not isinstance(incoming, dict) or incoming:
+            raise HTTPException(422, "This endpoint takes no options; send an empty body or {}.")
+        try:
+            project = request.app.state.projects.snapshot(project_id)
+        except ProjectSnapshotError:
+            raise HTTPException(409, "The local project snapshot cannot be verified.") from None
+        if project is None:
+            raise HTTPException(404, "Project not found.")
+        return queue_run(request, f"project:{project_id}", "mock", project)
 
     @app.get("/api/runs")
     async def list_runs(
@@ -558,6 +686,11 @@ def create_app(*, data_dir: Path | None = None, verifier: Verify | None = None) 
             raise HTTPException(422, "Choose two distinct runs to compare.")
         if baseline["status"] not in TERMINAL or current["status"] not in TERMINAL:
             raise HTTPException(409, "Both runs must finish before comparison.")
+        if (
+            (baseline["fixture"].startswith("project:") or current["fixture"].startswith("project:"))
+            and baseline["fixture"] != current["fixture"]
+        ):
+            raise HTTPException(422, "Imported runs can only compare within the same registered project.")
         from .comparison import compare_runs
         artifacts_root = request.app.state.artifacts
         return compare_runs(

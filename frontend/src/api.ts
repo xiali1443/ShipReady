@@ -1,4 +1,21 @@
 export type Fixture = 'good' | 'faulty'
+export type ProjectFixture = `project:${string}`
+export type RunFixture = Fixture | ProjectFixture
+export interface ImportedProject { id: string; name: string; revision: string; checks_count: number; created_at: string }
+export interface ProjectCheck {
+  id: string
+  title: string
+  type: string
+  test_id?: string
+  expected?: string
+  action_test_id?: string
+  input_test_id?: string
+  value?: string
+}
+export interface ProjectImport { name: string; html: string; checks: ProjectCheck[] }
+export const isProjectFixture = (fixture: string): fixture is ProjectFixture => fixture.startsWith('project:')
+export const projectIdFromFixture = (fixture: RunFixture) => isProjectFixture(fixture) ? fixture.slice('project:'.length) : ''
+export const projectHref = (id: string) => '/api/projects/' + encodeURIComponent(id)
 export type ModelMode = 'mock' | 'live'
 export interface EvidenceEvent { type: string; message: string; ts: string; seq?: number }
 export interface VerificationCase {
@@ -16,7 +33,7 @@ export interface RunMetadata {
 }
 export interface Run {
   id: string
-  fixture: Fixture
+  fixture: RunFixture
   status: string
   model_mode: ModelMode
   created_at: string
@@ -45,7 +62,12 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     const body = value as { detail?: unknown; message?: unknown } | null
     const reason = body?.detail ?? body?.message
-    throw new Error(typeof reason === 'string' ? reason : '请求未成功（HTTP ' + res.status + '）。')
+    const validation = Array.isArray(reason) ? reason.flatMap(item => {
+      if (typeof item?.msg !== 'string') return []
+      const field = Array.isArray(item.loc) ? item.loc.filter((part: unknown) => part !== 'body').join('.') : ''
+      return [field ? field + '：' + item.msg : item.msg]
+    }).slice(0, 3).join('；') : ''
+    throw new Error(typeof reason === 'string' ? reason : validation || '请求未成功（HTTP ' + res.status + '）。')
   }
   return value as T
 }

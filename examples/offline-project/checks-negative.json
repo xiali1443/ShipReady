@@ -1,0 +1,18 @@
+[
+  {
+    "id": "visible-heading",
+    "title": "项目标题可见",
+    "type": "visible",
+    "test_id": "note-title"
+  },
+  {
+    "id": "intentionally-wrong-meeting",
+    "title": "故意错误：刷新后期望去另一个集合点",
+    "type": "fill_click_reload_text",
+    "test_id": "meeting-display",
+    "input_test_id": "meeting-input",
+    "action_test_id": "save-note",
+    "value": "09:20 河边咖啡馆",
+    "expected": "11:00 地铁站 C 口"
+  }
+]

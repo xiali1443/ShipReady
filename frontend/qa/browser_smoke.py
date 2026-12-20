@@ -15,6 +15,7 @@ from urllib.request import urlopen
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
+EXAMPLES = ROOT / 'examples' / 'offline-project'
 
 
 def start_run(page, fixture_label: str) -> str:
@@ -28,6 +29,45 @@ def start_run(page, fixture_label: str) -> str:
     assert created.value.status == 202, created.value.text()
     expect(page.get_by_role("heading", name=fixture_label)).to_be_visible()
     return str(created.value.json()["id"])
+
+
+def import_project(page, name: str, *, invalid_first: bool = False, negative: bool = False) -> str:
+    page.get_by_role("banner").get_by_role("button", name="导入项目").click()
+    editor = page.get_by_role("dialog",name="导入本地项目")
+    expect(editor).to_be_visible()
+    with page.expect_download() as example:
+        editor.get_by_role("button",name="示例 JSON").click()
+    assert "fill_click_reload_text" in Path(example.value.path()).read_text(encoding="utf-8")
+    if invalid_first:
+        editor.locator("#project-manifest").set_input_files({
+            "name":"malformed.json","mimeType":"application/json","buffer":b"{oops}",
+        })
+        expect(editor.get_by_role("alert")).to_contain_text("不是有效的 JSON")
+        expect(editor.get_by_role("button",name="导入项目",exact=True)).to_be_disabled()
+    editor.locator("#project-html").set_input_files(EXAMPLES / "index.html")
+    manifest = "checks-negative.json" if negative else "checks.json"
+    editor.locator("#project-manifest").set_input_files(EXAMPLES / manifest)
+    editor.get_by_label("项目名称").fill(name)
+    expect(editor.get_by_role("button",name="导入项目",exact=True)).to_be_enabled()
+    with page.expect_response(lambda r: r.url.endswith("/api/projects") and r.request.method == "POST") as created:
+        editor.get_by_role("button",name="导入项目",exact=True).click()
+    assert created.value.status == 201, created.value.text()
+    meta = created.value.json()
+    assert set(meta) == {"id","name","revision","checks_count","created_at"}, meta
+    expect(page.get_by_role("heading",name=name,exact=True)).to_be_visible()
+    return str(meta["id"])
+
+
+def start_project(page, base: str, identifier: str) -> tuple[str, dict]:
+    with page.expect_response(
+        lambda r: r.url.endswith(f"/api/projects/{identifier}/runs") and r.request.method == "POST"
+    ) as queued:
+        page.get_by_role("banner").get_by_role("button", name="运行项目", exact=True).click()
+    assert queued.value.status == 202, queued.value.text()
+    value = queued.value.json()
+    assert value["fixture"] == f"project:{identifier}" and value["model_mode"] == "mock", value
+    expect(page.get_by_role("link",name="HTML 报告")).to_be_visible(timeout=90_000)
+    return str(value["id"]), page.request.get(f"{base}/api/runs/{value['id']}/report.json").json()
 
 
 def exercise(base: str) -> None:
@@ -101,6 +141,35 @@ def exercise(base: str) -> None:
         expect(page.get_by_role("link", name="打开当前运行原始截图")).to_have_attribute("href",re.compile(newest))
         page.get_by_role("button", name="运行详情").click()
         expect(page.get_by_role("region", name="原始验收证据")).to_be_visible()
+        first_project = import_project(page, "离线笔记：正向验收", invalid_first=True)
+        assert page.locator(".run-card").count() == 0
+        first_run, verified = start_project(page, base, first_project)
+        assert verified["status"] == "PASS", verified
+        assert len(verified["cases"]) == 5
+        page.wait_for_function("document.querySelector('.screen-view img')?.naturalWidth > 0")
+        page.get_by_role("button",name="版本对比").click()
+        expect(page.get_by_text("只能比较同一项目的历史记录。", exact=False)).to_be_visible()
+        second_run, verified = start_project(page, base, first_project)
+        assert verified["status"] == "PASS" and second_run != first_run
+        page.get_by_role("button",name="版本对比").click()
+        expect(page.get_by_label("选择基准运行").locator("option")).to_have_count(1)
+        expect(page.get_by_label("选择基准运行")).to_have_value(first_run)
+        page.get_by_role("button", name="开始比较").click()
+        expect(page.get_by_role("button", name=re.compile("^仍通过")).locator("strong")).to_have_text("5")
+        page.set_viewport_size({"width": 390, "height": 844})
+        assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+        other_project = import_project(page, "离线笔记：负向验收", negative=True)
+        assert first_project != other_project
+        other_run, failed = start_project(page, base, other_project)
+        assert failed["status"] == "FAIL", failed
+        denied = page.request.get(f"{base}/api/runs/{other_run}/compare?baseline={first_run}")
+        assert denied.status == 422, denied.text()
+        page.get_by_role("button",name="版本对比").click()
+        expect(page.get_by_text("只能比较同一项目的历史记录。", exact=False)).to_be_visible()
+        page.reload()
+        expect(page.get_by_role("heading",name="离线笔记：负向验收",exact=True)).to_be_visible()
+        page.get_by_role("navigation",name="选择项目").get_by_role("button",name="内置样例").click()
+        expect(page.get_by_role("heading",name="缺陷样例")).to_be_visible()
         assert not errors, errors
         browser.close()
 

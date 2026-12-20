@@ -1,0 +1,18 @@
+{
+  "passed": true,
+  "project_id": "3b82eb8792f0466bbf8c000bffee88c0",
+  "run_id": "9ca00780006a4fbdacbd8dca7b340dfe",
+  "api_run_mode": "mock",
+  "visible_passes": 5,
+  "visible_failures": 0,
+  "ui_checks": [
+    "both files uploaded",
+    "import did not execute the project",
+    "manual run started",
+    "real screenshot decoded",
+    "JSON report downloaded",
+    "project scope switch",
+    "no horizontal overflow at 390px"
+  ],
+  "page_errors": []
+}

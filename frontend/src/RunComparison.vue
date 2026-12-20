@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
-import { api, artifactHref, comparisonHref } from './api'
+import { api, artifactHref, comparisonHref, isProjectFixture } from './api'
 import type { ComparedCase, ComparisonCategory, Run, RunComparison } from './api'
 
-const props = defineProps<{ run: Run; runs: Run[] }>()
+const props = defineProps<{ run: Run; runs: Run[]; projectName?: string }>()
 const emit = defineEmits<{ selectCase: [id: string] }>()
 const baselineId = ref('')
 const comparison = ref<RunComparison>()
@@ -31,7 +31,7 @@ const statuses: Record<string,string> = {
   PASS:'通过', FAIL:'失败', PARTIAL:'部分通过', BLOCKED:'受阻', UNVERIFIED:'未验证', CANCELLED:'已取消',
 }
 const statusName = (v?: string | null) => v ? (statuses[v.toUpperCase()] || v) : '无记录'
-const fixtureName = (id: Run['fixture']) => id === 'good' ? '标准样例' : '缺陷样例'
+const fixtureName = (id: Run['fixture']) => id === 'good' ? '标准样例' : id === 'faulty' ? '缺陷样例' : props.projectName || '本地项目'
 const isImage = (name: string) => /\.(?:png|webp|jpe?g|gif)$/i.test(name)
 function time(value: string) {
   const stamp = new Date(value)
@@ -44,6 +44,7 @@ const options = computed(() => {
   const currentIndex = props.runs.findIndex(item => item.id === props.run.id)
   return props.runs.filter((item, idx) => {
     if (item.id === props.run.id || !terminal.has(item.status.toUpperCase())) return false
+    if (isProjectFixture(props.run.fixture) ? props.run.fixture !== item.fixture : isProjectFixture(item.fixture)) return false
     const prior = Date.parse(item.created_at)
     return Number.isFinite(point) && Number.isFinite(prior) && prior !== point
       ? prior < point
@@ -157,7 +158,7 @@ onUnmounted(() => pending?.abort())
           <Icon name="layers" :size="14"/> {{ busy ? '比较中…' : '开始比较' }}
         </button>
       </form>
-      <div v-else class="comparison-note missing"><Icon name="history" :size="17"/><span>还没有更早的已结束运行。完成第二次验收后即可对比。</span></div>
+      <div v-else class="comparison-note missing"><Icon name="history" :size="17"/><span>{{ isProjectFixture(run.fixture) ? '当前项目还没有更早的已结束运行。只能比较同一项目的历史记录。' : '还没有更早的内置样例运行。完成第二次验收后即可对比。' }}</span></div>
       <p v-if="busy" class="aside-empty" role="status">正在读取两个运行的实际记录…</p>
       <p v-else-if="error" class="error-inline" role="alert">{{ error }}</p>
       <p v-else-if="options.length && !comparison" class="aside-empty">选择相同样例的历史运行通常更容易复核。验收规则或证据不一致时，结果不会被算作回归或修复。</p>

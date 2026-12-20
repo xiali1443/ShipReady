@@ -19,3 +19,9 @@ For a real-browser smoke check, build the frontend, install the project's Python
 Open a completed run and choose **版本对比**. Select an earlier completed run; the nearest run of the same fixture is preferred. The server validates each side's evidence and rule identity before assigning a comparison category. The workbench shows original screenshots (when available), the reason for each outcome, and a Markdown comparison download. A changed requirement, missing screenshot or cancelled run is not counted as a regression or repair.
 
 The smoke script also compares actual fixture runs in both directions, verifies proof links, and checks that comparison stays usable on a narrow viewport.
+
+## Import an offline HTML project
+
+Choose **导入项目** and provide two UTF-8 files: an offline self-contained HTML page (up to 256 KiB), and a JSON manifest with 1–12 supported functional checks. The form can download or load the vetted [offline notebook example](../examples/offline-project/) as an input. Import does not start a run. Choose **运行项目** after confirming the stored name and check count.
+
+Imported runs do not make model requests. Uploaded HTML is not rendered in the workbench. The runner works on a separate isolated copy, and the workbench displays captured screenshots and observed results only. For a comparative baseline, choose another terminal run of the same project. The browser smoke additionally exercises two actual uploads, malformed manifest rejection, persisted history, same-project comparison and rejected cross-project comparison.

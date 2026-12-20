@@ -1,0 +1,660 @@
+{
+  "passed": true,
+  "version": "0.3.0",
+  "measured_at_utc": "2026-12-20T17:17:31.117234+00:00",
+  "projects": {
+    "good": {
+      "id": "78b6f582a573498aaa99b09b95d068a8",
+      "name": "QA Supply Desk / good",
+      "revision": "ecd0a1548da4e400d5e7f4b937ced9adb082f3a5bca3166aa247ca746d907a49",
+      "checks_count": 5,
+      "created_at": "2026-12-20T17:17:11.721Z"
+    },
+    "faulty": {
+      "id": "cef32d2c9072483a8a6ee60f731ca813",
+      "name": "QA Supply Desk / faulty",
+      "revision": "2d018650ae52c91a8fa02113d3d60157a7bd50296b98d1de1524ed3cca8216d5",
+      "checks_count": 5,
+      "created_at": "2026-12-20T17:17:11.725Z"
+    }
+  },
+  "fresh_imported_runs": {
+    "good": {
+      "run_id": "14e57b446a26463b933aeee9c8b99ca5",
+      "status": "PASS",
+      "cases": {
+        "page_visible": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "check-page_visible.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 27004
+            }
+          ]
+        },
+        "inventory_ok": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "check-inventory_ok.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 27004
+            }
+          ]
+        },
+        "dispatch_action": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "check-dispatch_action.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 27519
+            }
+          ]
+        },
+        "note_persist": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "check-note_persist.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 25952
+            }
+          ]
+        },
+        "mobile_width": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "check-mobile_width.png",
+              "width": 390,
+              "height": 844,
+              "size_bytes": 23244
+            }
+          ]
+        }
+      },
+      "requirement_refs": [
+        {
+          "case_id": "page_visible",
+          "requirement_id": "LOCAL-b7342e67e9d258549f197500a181b3bd",
+          "source": "acceptance-plan.json",
+          "start_line": 6,
+          "end_line": 6
+        },
+        {
+          "case_id": "inventory_ok",
+          "requirement_id": "LOCAL-ea28648152413229ff6d2098fd2638a9",
+          "source": "acceptance-plan.json",
+          "start_line": 7,
+          "end_line": 7
+        },
+        {
+          "case_id": "dispatch_action",
+          "requirement_id": "LOCAL-7565180f5e1429da9a44c35b616d5a5c",
+          "source": "acceptance-plan.json",
+          "start_line": 8,
+          "end_line": 8
+        },
+        {
+          "case_id": "note_persist",
+          "requirement_id": "LOCAL-a4a7d0ff2d1f7e4aa0f45910589034ff",
+          "source": "acceptance-plan.json",
+          "start_line": 9,
+          "end_line": 9
+        },
+        {
+          "case_id": "mobile_width",
+          "requirement_id": "LOCAL-7b8eb4a85b909fd05d0a2321bddda52f",
+          "source": "acceptance-plan.json",
+          "start_line": 10,
+          "end_line": 10
+        }
+      ],
+      "events": 8
+    },
+    "faulty": {
+      "run_id": "ce3b1c6f197a494d81edac86dc0d743b",
+      "status": "FAIL",
+      "cases": {
+        "page_visible": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "check-page_visible.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 27032
+            }
+          ]
+        },
+        "inventory_ok": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "check-inventory_ok.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 27032
+            }
+          ]
+        },
+        "dispatch_action": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "check-dispatch_action.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 27048
+            }
+          ]
+        },
+        "note_persist": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "check-note_persist.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 27032
+            }
+          ]
+        },
+        "mobile_width": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "check-mobile_width.png",
+              "width": 390,
+              "height": 844,
+              "size_bytes": 22214
+            }
+          ]
+        }
+      },
+      "requirement_refs": [
+        {
+          "case_id": "page_visible",
+          "requirement_id": "LOCAL-b9af6b2274f5e3c682a77d0ff1f48ff8",
+          "source": "acceptance-plan.json",
+          "start_line": 6,
+          "end_line": 6
+        },
+        {
+          "case_id": "inventory_ok",
+          "requirement_id": "LOCAL-a04a7cac5baed8bf3586c08b2eaf0071",
+          "source": "acceptance-plan.json",
+          "start_line": 7,
+          "end_line": 7
+        },
+        {
+          "case_id": "dispatch_action",
+          "requirement_id": "LOCAL-501bd4d819dfb2e6e3174d27bea71dd7",
+          "source": "acceptance-plan.json",
+          "start_line": 8,
+          "end_line": 8
+        },
+        {
+          "case_id": "note_persist",
+          "requirement_id": "LOCAL-3eca9f3a35983470b3f11725834a1551",
+          "source": "acceptance-plan.json",
+          "start_line": 9,
+          "end_line": 9
+        },
+        {
+          "case_id": "mobile_width",
+          "requirement_id": "LOCAL-8ef9555c40d09c7a0cdfb37e90623296",
+          "source": "acceptance-plan.json",
+          "start_line": 10,
+          "end_line": 10
+        }
+      ],
+      "events": 8
+    }
+  },
+  "repeat_run": {
+    "run_id": "a00e3c2d6efa4ecca85fa0d391991c65",
+    "status": "PASS",
+    "cases": {
+      "page_visible": {
+        "status": "PASS",
+        "screenshots": [
+          {
+            "file": "check-page_visible.png",
+            "width": 1280,
+            "height": 860,
+            "size_bytes": 27004
+          }
+        ]
+      },
+      "inventory_ok": {
+        "status": "PASS",
+        "screenshots": [
+          {
+            "file": "check-inventory_ok.png",
+            "width": 1280,
+            "height": 860,
+            "size_bytes": 27004
+          }
+        ]
+      },
+      "dispatch_action": {
+        "status": "PASS",
+        "screenshots": [
+          {
+            "file": "check-dispatch_action.png",
+            "width": 1280,
+            "height": 860,
+            "size_bytes": 27519
+          }
+        ]
+      },
+      "note_persist": {
+        "status": "PASS",
+        "screenshots": [
+          {
+            "file": "check-note_persist.png",
+            "width": 1280,
+            "height": 860,
+            "size_bytes": 25952
+          }
+        ]
+      },
+      "mobile_width": {
+        "status": "PASS",
+        "screenshots": [
+          {
+            "file": "check-mobile_width.png",
+            "width": 390,
+            "height": 844,
+            "size_bytes": 23244
+          }
+        ]
+      }
+    },
+    "requirement_refs": [
+      {
+        "case_id": "page_visible",
+        "requirement_id": "LOCAL-b7342e67e9d258549f197500a181b3bd",
+        "source": "acceptance-plan.json",
+        "start_line": 6,
+        "end_line": 6
+      },
+      {
+        "case_id": "inventory_ok",
+        "requirement_id": "LOCAL-ea28648152413229ff6d2098fd2638a9",
+        "source": "acceptance-plan.json",
+        "start_line": 7,
+        "end_line": 7
+      },
+      {
+        "case_id": "dispatch_action",
+        "requirement_id": "LOCAL-7565180f5e1429da9a44c35b616d5a5c",
+        "source": "acceptance-plan.json",
+        "start_line": 8,
+        "end_line": 8
+      },
+      {
+        "case_id": "note_persist",
+        "requirement_id": "LOCAL-a4a7d0ff2d1f7e4aa0f45910589034ff",
+        "source": "acceptance-plan.json",
+        "start_line": 9,
+        "end_line": 9
+      },
+      {
+        "case_id": "mobile_width",
+        "requirement_id": "LOCAL-7b8eb4a85b909fd05d0a2321bddda52f",
+        "source": "acceptance-plan.json",
+        "start_line": 10,
+        "end_line": 10
+      }
+    ],
+    "events": 8
+  },
+  "same_project_comparison": {
+    "baseline_id": "14e57b446a26463b933aeee9c8b99ca5",
+    "current_id": "a00e3c2d6efa4ecca85fa0d391991c65",
+    "status": "COMPARED",
+    "counts": {
+      "REGRESSION": 0,
+      "FIXED": 0,
+      "STILL_FAILING": 0,
+      "UNCHANGED_PASS": 5,
+      "INCOMPARABLE": 0
+    },
+    "cases": [
+      {
+        "id": "page_visible",
+        "title": "Warehouse workbench is visible",
+        "category": "UNCHANGED_PASS",
+        "baseline_status": "PASS",
+        "current_status": "PASS",
+        "reason": "两个版本均满足同一验收标准。",
+        "reason_code": "SAME_CRITERION",
+        "baseline_evidence": [
+          "check-page_visible.png",
+          "check-page_visible.observation.json",
+          "acceptance-plan.json"
+        ],
+        "current_evidence": [
+          "check-page_visible.png",
+          "check-page_visible.observation.json",
+          "acceptance-plan.json"
+        ],
+        "baseline_requirement_id": "LOCAL-b7342e67e9d258549f197500a181b3bd",
+        "current_requirement_id": "LOCAL-b7342e67e9d258549f197500a181b3bd"
+      },
+      {
+        "id": "inventory_ok",
+        "title": "Inventory is shown",
+        "category": "UNCHANGED_PASS",
+        "baseline_status": "PASS",
+        "current_status": "PASS",
+        "reason": "两个版本均满足同一验收标准。",
+        "reason_code": "SAME_CRITERION",
+        "baseline_evidence": [
+          "check-inventory_ok.png",
+          "check-inventory_ok.observation.json",
+          "acceptance-plan.json"
+        ],
+        "current_evidence": [
+          "check-inventory_ok.png",
+          "check-inventory_ok.observation.json",
+          "acceptance-plan.json"
+        ],
+        "baseline_requirement_id": "LOCAL-ea28648152413229ff6d2098fd2638a9",
+        "current_requirement_id": "LOCAL-ea28648152413229ff6d2098fd2638a9"
+      },
+      {
+        "id": "dispatch_action",
+        "title": "Dispatch updates its result",
+        "category": "UNCHANGED_PASS",
+        "baseline_status": "PASS",
+        "current_status": "PASS",
+        "reason": "两个版本均满足同一验收标准。",
+        "reason_code": "SAME_CRITERION",
+        "baseline_evidence": [
+          "check-dispatch_action.png",
+          "check-dispatch_action.observation.json",
+          "acceptance-plan.json"
+        ],
+        "current_evidence": [
+          "check-dispatch_action.png",
+          "check-dispatch_action.observation.json",
+          "acceptance-plan.json"
+        ],
+        "baseline_requirement_id": "LOCAL-7565180f5e1429da9a44c35b616d5a5c",
+        "current_requirement_id": "LOCAL-7565180f5e1429da9a44c35b616d5a5c"
+      },
+      {
+        "id": "note_persist",
+        "title": "Saved note survives reload",
+        "category": "UNCHANGED_PASS",
+        "baseline_status": "PASS",
+        "current_status": "PASS",
+        "reason": "两个版本均满足同一验收标准。",
+        "reason_code": "SAME_CRITERION",
+        "baseline_evidence": [
+          "check-note_persist.png",
+          "check-note_persist.observation.json",
+          "acceptance-plan.json"
+        ],
+        "current_evidence": [
+          "check-note_persist.png",
+          "check-note_persist.observation.json",
+          "acceptance-plan.json"
+        ],
+        "baseline_requirement_id": "LOCAL-a4a7d0ff2d1f7e4aa0f45910589034ff",
+        "current_requirement_id": "LOCAL-a4a7d0ff2d1f7e4aa0f45910589034ff"
+      },
+      {
+        "id": "mobile_width",
+        "title": "Panel fits mobile width",
+        "category": "UNCHANGED_PASS",
+        "baseline_status": "PASS",
+        "current_status": "PASS",
+        "reason": "两个版本均满足同一验收标准。",
+        "reason_code": "SAME_CRITERION",
+        "baseline_evidence": [
+          "check-mobile_width.png",
+          "check-mobile_width.observation.json",
+          "acceptance-plan.json"
+        ],
+        "current_evidence": [
+          "check-mobile_width.png",
+          "check-mobile_width.observation.json",
+          "acceptance-plan.json"
+        ],
+        "baseline_requirement_id": "LOCAL-7b8eb4a85b909fd05d0a2321bddda52f",
+        "current_requirement_id": "LOCAL-7b8eb4a85b909fd05d0a2321bddda52f"
+      }
+    ],
+    "metadata": {
+      "baseline_model_mode": "mock",
+      "current_model_mode": "mock",
+      "mixed_model_modes": false,
+      "functional_only": true
+    }
+  },
+  "cross_project_comparison": "rejected",
+  "validation": {
+    "name_limit": "rejected",
+    "html_limit": "rejected",
+    "html_utf8_limit": "rejected",
+    "check_count": "rejected",
+    "unknown_check_type": "rejected",
+    "duplicate_check_id": "rejected",
+    "missing_action": "rejected",
+    "missing_project": "404",
+    "live_override": "rejected"
+  },
+  "v01_v02_compatibility": {
+    "good": {
+      "fixture": "good",
+      "run_id": "0d37cfbc92fa4bf88dcc295fd9caf108",
+      "status": "PASS",
+      "elapsed_seconds": 4.427,
+      "cases": {
+        "dashboard_load": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "dashboard_load.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 54814
+            }
+          ]
+        },
+        "save_after_reload": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "save_after_reload.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 58178
+            }
+          ]
+        },
+        "duplicate_guard": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "duplicate_guard.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 60714
+            }
+          ]
+        },
+        "search_filter": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "search_filter.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 52676
+            }
+          ]
+        },
+        "order_total": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "order_total.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 54814
+            }
+          ]
+        },
+        "export_csv": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "export_csv.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 57187
+            }
+          ]
+        },
+        "mobile_layout": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "mobile_layout.png",
+              "width": 390,
+              "height": 844,
+              "size_bytes": 48597
+            }
+          ]
+        }
+      },
+      "counted_events": 11,
+      "checks_failed": [],
+      "metrics": {
+        "tp": 0,
+        "fp": 0,
+        "tn": 7,
+        "fn": 0,
+        "unresolved": 0,
+        "expected_cases": 7,
+        "precision": null,
+        "recall": null,
+        "f1": null,
+        "false_positive_rate": 0.0,
+        "completion_rate": 1.0
+      }
+    },
+    "faulty": {
+      "fixture": "faulty",
+      "run_id": "987b89b915964a68aae4c0e1a36e7a39",
+      "status": "FAIL",
+      "elapsed_seconds": 3.159,
+      "cases": {
+        "dashboard_load": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "dashboard_load.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 54450
+            }
+          ]
+        },
+        "save_after_reload": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "save_after_reload.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 54450
+            }
+          ]
+        },
+        "duplicate_guard": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "duplicate_guard.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 62905
+            }
+          ]
+        },
+        "search_filter": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "search_filter.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 55286
+            }
+          ]
+        },
+        "order_total": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "order_total.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 54450
+            }
+          ]
+        },
+        "export_csv": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "export_csv.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 56825
+            }
+          ]
+        },
+        "mobile_layout": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "mobile_layout.png",
+              "width": 390,
+              "height": 844,
+              "size_bytes": 46389
+            }
+          ]
+        }
+      },
+      "counted_events": 12,
+      "checks_failed": [],
+      "metrics": {
+        "tp": 6,
+        "fp": 0,
+        "tn": 1,
+        "fn": 0,
+        "unresolved": 0,
+        "expected_cases": 7,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "false_positive_rate": 0.0,
+        "completion_rate": 1.0
+      }
+    }
+  },
+  "scope": "Offline QA-owned HTML pages and existing built-in synthetic fixtures; live mode disabled."
+}

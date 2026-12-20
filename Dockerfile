@@ -3,6 +3,7 @@ WORKDIR /ui
 COPY frontend/package*.json ./
 RUN npm ci --no-audit
 COPY frontend/ ./
+COPY examples/offline-project/ /examples/offline-project/
 RUN npm run build
 
 FROM python:3.12-bookworm

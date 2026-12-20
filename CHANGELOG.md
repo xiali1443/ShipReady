@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+- Import a user-owned standalone HTML page with a bounded JSON acceptance manifest.
+- Run browser-only checks with a separate origin, renderer sandbox and no outbound model calls.
+- Persist project-scoped runs while migrating existing SQLite history in place.
+
 ## 0.2.0
 - Compare completed runs with reproducible fixture revisions and evidence integrity checks.
 - Separate regressions, confirmed fixes, unresolved failures, and incomparable results.

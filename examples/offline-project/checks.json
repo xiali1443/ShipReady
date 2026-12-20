@@ -1,0 +1,38 @@
+[
+  {
+    "id": "visible-heading",
+    "title": "项目标题可见",
+    "type": "visible",
+    "test_id": "note-title"
+  },
+  {
+    "id": "initial-meeting",
+    "title": "初次打开显示默认集合点",
+    "type": "text_contains",
+    "test_id": "meeting-display",
+    "expected": "08:15 火车站北广场"
+  },
+  {
+    "id": "reset-feedback",
+    "title": "点击恢复默认时给出反馈",
+    "type": "click_then_text",
+    "test_id": "note-status",
+    "action_test_id": "reset-note",
+    "expected": "已恢复默认集合点"
+  },
+  {
+    "id": "persist-meeting",
+    "title": "保存新集合点，刷新后仍显示",
+    "type": "fill_click_reload_text",
+    "test_id": "meeting-display",
+    "input_test_id": "meeting-input",
+    "action_test_id": "save-note",
+    "value": "09:20 河边咖啡馆",
+    "expected": "09:20 河边咖啡馆"
+  },
+  {
+    "id": "mobile-width",
+    "title": "窄屏无需横向滚动",
+    "type": "no_overflow"
+  }
+]

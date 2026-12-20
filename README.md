@@ -21,10 +21,10 @@ ShipReady把七条可复现的业务验收跑成一条闭环：选择样例 → 
 
 ## 验收标准和边界
 
-- 只跑随仓库分发的两个合成样例，不接受任意站点、第三方目标、外部代码或 shell 命令。
+- 支持内置合成样例，以及你自己拥有的单文件 HTML。导入时需同时提供只含有限功能断言的 JSON 清单，不接受站点 URL、服务器工程、构建命令或在线依赖。[项目导入说明](docs/PROJECTS.md)。
 - 有真实观察和运行截图才能给出确定结论；环境故障或证据缺失分别是 `BLOCKED` / `UNVERIFIED`。
 - 样例覆盖看板、持久化、幂等、搜索、金额、导出和移动端布局。独立基准 `qa/truth.json` 不提供给运行时。
-- 默认本机使用。本版不宣称完成通用项目导入、自主浏览、视觉模型、PostgreSQL、生产认证或真实模型验收。容器和 Windows 需在对应环境另行验证。
+- 默认本机使用，别把无登录保护的工作台直接暴露到公网。本版不宣称支持任意代码仓库、在线站点、自主浏览、视觉模型、PostgreSQL、生产认证或已完成真实模型验收。容器和 Windows 需在对应环境另行验证。
 - GitHub 发布指源码及版本标签，不代表工作台上线为公共 Web 服务。
 
 ## 验证与结构
@@ -38,6 +38,6 @@ python -m pytest -q
 ```
 
 - [架构](docs/ARCHITECTURE.md) · [接口](docs/API.md) · [执行器](docs/RUNNER.md)
-- [知识检索与 MCP](docs/KNOWLEDGE.md) · [独立 QA](qa/README.md) · [v0.1.0 实测报告](qa/V0.1.0.md) · [回归说明](docs/REGRESSION.md) · [路线图](ROADMAP.md)
+- [知识检索与 MCP](docs/KNOWLEDGE.md) · [独立 QA](qa/README.md) · [v0.3.0 实测报告](qa/V0.3.0.md) · [回归说明](docs/REGRESSION.md) · [路线图](ROADMAP.md)
 
 > 本次发布未启用 GitHub Actions。已运行的独立验收记录在上方 QA 报告；[CI 模板](docs/github-actions-ci.example.yml)仅作为文档提供。

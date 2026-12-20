@@ -2,10 +2,19 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import Icon from './Icon.vue'
 import RunComparison from './RunComparison.vue'
-import { api, artifactHref, base } from './api'
-import type { EvidenceEvent, Fixture, Health, ModelMode, Run, VerificationCase } from './api'
+import ProjectImportDialog from './ProjectImportDialog.vue'
+import { api, artifactHref, base, isProjectFixture, projectHref, projectIdFromFixture } from './api'
+import type { EvidenceEvent, Fixture, Health, ImportedProject, ModelMode, Run, RunFixture, VerificationCase } from './api'
 
 const runs = ref<Run[]>([])
+const projects = ref<ImportedProject[]>([])
+const projectId = ref('')
+const projectError = ref('')
+const projectImportDialog = ref<InstanceType<typeof ProjectImportDialog>>()
+const projectSubmitting = ref(false)
+let scopeChosen = false
+const activeProject = computed(() => projects.value.find(item => item.id === projectId.value))
+const scopedRuns = computed(() => runs.value.filter(item => projectIdFromFixture(item.fixture) === projectId.value))
 const run = ref<Run | null>(null)
 const runId = ref('')
 const caseId = ref('')
@@ -47,7 +56,16 @@ function tone(status?: string) {
   return 'muted'
 }
 function errorText(err: unknown) { return err instanceof Error ? err.message : '操作未完成，请重试。' }
-function fixtureName(value: Fixture | undefined) { return value === 'good' ? '标准样例' : value === 'faulty' ? '缺陷样例' : '内置样例' }
+function fixtureName(value: RunFixture | undefined) {
+  if (value === 'good') return '标准样例'
+  if (value === 'faulty') return '缺陷样例'
+  return value && isProjectFixture(value)
+    ? projects.value.find(item => item.id === projectIdFromFixture(value))?.name || '本地项目'
+    : '内置样例'
+}
+function runLabel(item: Run) {
+  return isProjectFixture(item.fixture) ? '项目验收记录' : fixtureName(item.fixture)
+}
 function formatDate(value: string | undefined) {
   const d = new Date(value || '')
   if (Number.isNaN(d.getTime())) return value || '—'
@@ -75,7 +93,10 @@ const caseCounts = computed(() => ({
 const evidenceCount = computed(() => new Set(cases.value.flatMap(c => c.evidence ?? [])).size)
 const displayEvents = computed(() => eventBuffer.value.slice(-30).reverse())
 const reportReady = computed(() => !!run.value && !isActive(run.value.status))
-const modeText = computed(() => run.value?.model_mode === 'live' ? '实际模型' : run.value ? '模拟模型' : '未选择运行')
+const modeText = computed(() => {
+  if (!run.value) return '未选择运行'
+  return isProjectFixture(run.value.fixture) ? '确定性执行' : run.value.model_mode === 'live' ? '实际模型' : '模拟模型'
+})
 const statusText = computed(() => connected.value === null ? '连接中' : connected.value ? '服务在线' : '服务未连接')
 const selectedArtifact = computed(() => artifact.value ? evidenceName(artifact.value) : '运行证据')
 
@@ -179,27 +200,64 @@ async function selectRun(id: string, seed?: Run) {
   feedback.value = ''
   const existing = seed ?? runs.value.find(item => item.id === id)
   if (existing) {
+    projectId.value = projectIdFromFixture(existing.fixture)
     updateRun(existing)
     if (isActive(existing.status)) watchStream(id, token)
   }
+  if (!id) return
   await refreshRun(id, token)
   if (revision === token && run.value && isActive((run.value as Run).status)) watchStream(id, token)
 }
 async function load() {
   loading.value = true
   feedback.value = ''
-  const [health, list] = await Promise.allSettled([api<Health>('/api/health'), api<Run[]>('/api/runs')])
+  const [health, list, knownProjects] = await Promise.allSettled([
+    api<Health>('/api/health'), api<Run[]>('/api/runs'), api<ImportedProject[]>('/api/projects'),
+  ])
   connected.value = health.status === 'fulfilled'
   if (health.status === 'fulfilled') liveConfigured.value = health.value.live_configured
+  if (knownProjects.status === 'fulfilled') {
+    projects.value = knownProjects.value
+    projectError.value = ''
+  } else projectError.value = '暂时无法读取本地项目。'
   if (list.status === 'fulfilled') {
     runs.value = list.value
-    const id = runId.value && list.value.some(item => item.id === runId.value) ? runId.value : list.value[0]?.id
-    if (id) {
-      if (id === runId.value) await refreshRun(id, revision)
-      else await selectRun(id)
-    }
+    const wanted = runId.value && list.value.find(item => item.id === runId.value)
+      || (scopeChosen ? scopedRuns.value[0] : list.value[0])
+    if (wanted) {
+      if (wanted.id === runId.value) await refreshRun(wanted.id, revision)
+      else await selectRun(wanted.id)
+    } else if (runId.value) await selectRun('')
   } else feedback.value = errorText(list.reason)
   loading.value = false
+}
+
+async function chooseProject(id: string) {
+  scopeChosen = true
+  if (id === projectId.value) return
+  projectId.value = id
+  await selectRun(scopedRuns.value[0]?.id ?? '')
+}
+function showProjectImport() { void projectImportDialog.value?.open() }
+async function projectImported(project: ImportedProject) {
+  projects.value = [project, ...projects.value.filter(item => item.id !== project.id)]
+  projectError.value = ''
+  await chooseProject(project.id)
+}
+async function startProject() {
+  const entry = activeProject.value
+  if (!entry || projectSubmitting.value) return
+  projectSubmitting.value = true
+  feedback.value = ''
+  try {
+    const created = await api<Run>(projectHref(entry.id) + '/runs', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body:'{}',
+    })
+    connected.value = true
+    if (projectId.value === entry.id) await selectRun(created.id, created)
+    else runs.value = [created, ...runs.value.filter(item => item.id !== created.id)]
+  } catch (error) { if (projectId.value === entry.id) feedback.value = errorText(error) }
+  finally { projectSubmitting.value = false }
 }
 
 async function openNew() {
@@ -249,32 +307,45 @@ onUnmounted(() => { ++revision; stopStream() })
       <span class="header-slash" aria-hidden="true">/</span>
       <div class="workspace-title"><Icon name="layers" :size="15"/> 本地工作台</div>
       <div class="top-actions">
-        <span class="scope-chip"><Icon name="lock" :size="13"/> 内置样例沙盒</span>
+        <span class="scope-chip"><Icon name="lock" :size="13"/> 隔离执行</span>
         <span class="connection" :data-state="connected ? 'up' : connected === false ? 'down' : 'wait'"><i></i>{{ statusText }}</span>
-        <button type="button" class="button button-main" @click="openNew"><Icon name="plus" :size="16"/> 新建验收</button>
+        <button type="button" class="button button-quiet import-trigger" @click="showProjectImport"><Icon name="box" :size="15"/> 导入项目</button>
+        <button v-if="activeProject" type="button" class="button button-main" :disabled="projectSubmitting" @click="startProject"><Icon name="play" :size="15"/> {{ projectSubmitting ? '正在开始…' : '运行项目' }}</button>
+        <button v-else type="button" class="button button-main" @click="openNew"><Icon name="plus" :size="16"/> 新建验收</button>
       </div>
     </header>
 
     <div class="layout">
-      <aside class="rail" aria-label="验收运行记录">
+      <aside class="rail" aria-label="项目和验收记录">
+        <div class="rail-head">
+          <h2><Icon name="layers" :size="16"/> 项目</h2>
+          <button type="button" class="button icon-button" title="导入本地项目" aria-label="导入本地项目" @click="showProjectImport"><Icon name="plus" :size="15"/></button>
+        </div>
+        <nav class="project-nav" aria-label="选择项目">
+          <button type="button" class="project-row" :aria-pressed="!projectId" @click="chooseProject('')"><Icon name="box" :size="15"/><span>内置样例</span></button>
+          <button v-for="project in projects" :key="project.id" type="button" class="project-row" :aria-pressed="projectId === project.id"
+            :title="project.name" @click="chooseProject(project.id)"><Icon name="file" :size="15"/><span>{{ project.name }}</span><small>{{ project.checks_count }}</small></button>
+        </nav>
+        <p v-if="projectError" class="rail-empty">{{ projectError }}</p>
+        <div class="rail-divider"></div>
         <div class="rail-head">
           <h2><Icon name="history" :size="16"/> 运行记录</h2>
           <button type="button" class="button icon-button" title="刷新运行记录" aria-label="刷新运行记录" :disabled="loading" @click="load"><Icon name="refresh" :size="15"/></button>
         </div>
-        <div class="rail-section-label"><span>最近运行</span><span>{{ runs.length }}</span></div>
-        <div class="run-list" v-if="runs.length">
-          <button v-for="item in runs" :key="item.id" class="run-card" type="button"
+        <div class="rail-section-label"><span>最近运行</span><span>{{ scopedRuns.length }}</span></div>
+        <div class="run-list" v-if="scopedRuns.length">
+          <button v-for="item in scopedRuns" :key="item.id" class="run-card" type="button"
             :class="{ selected: runId === item.id }" :aria-current="runId === item.id ? 'true' : undefined"
             @click="selectRun(item.id)">
             <span class="run-card-icon" :data-tone="tone(item.status)"><Icon name="box" :size="17"/></span>
-            <span class="run-card-text"><strong>{{ fixtureName(item.fixture) }}</strong>
+            <span class="run-card-text"><strong>{{ runLabel(item) }}</strong>
               <small>{{ formatDate(item.created_at) }}</small>
             </span>
             <span class="run-card-badge" :data-tone="tone(item.status)">{{ statusLabel(item.status) }}</span>
           </button>
         </div>
         <p v-else class="rail-empty">{{ loading ? '正在读取运行记录…' : feedback ? '暂时无法加载记录。' : '还没有运行记录。' }}</p>
-        <div class="rail-foot"><Icon name="lock" :size="16"/><div><strong>仅内置样例</strong><p>此版本不执行外部网站、命令或用户工程。</p></div></div>
+        <div class="rail-foot"><Icon name="lock" :size="16"/><div><strong>仅离线功能验收</strong><p>本地 HTML 在隔离环境测试，不加载外部资源或执行安装命令。</p></div></div>
       </aside>
 
       <main class="workbench" aria-label="交付验收详情">
@@ -286,7 +357,7 @@ onUnmounted(() => { ++revision; stopStream() })
               <div><h1>{{ fixtureName(run.fixture) }}</h1><p class="run-meta"><span class="mono">{{ run.id }}</span><span aria-hidden="true">·</span><span>{{ formatDate(run.created_at) }}</span></p></div>
               <span class="badge status-badge" :data-tone="tone(run.status)" aria-live="polite"><i></i>{{ statusLabel(run.status) }}</span>
             </div>
-            <div class="mode-line"><Icon :name="run.model_mode === 'live' ? 'pulse' : 'info'" :size="15"/><strong>{{ modeText }}</strong><span>{{ run.model_mode === 'live' ? '模型生成的内容须由运行证据验证。' : '模型推理使用模拟提供方，浏览器验收照常执行。' }}</span></div>
+            <div class="mode-line"><Icon :name="run.model_mode === 'live' ? 'pulse' : 'info'" :size="15"/><strong>{{ modeText }}</strong><span>{{ isProjectFixture(run.fixture) ? '本地项目执行确定性功能检查，不调用外部模型。' : run.model_mode === 'live' ? '模型生成的内容须由运行证据验证。' : '模型推理使用模拟提供方，浏览器验收照常执行。' }}</span></div>
           </section>
 
           <div class="stats" aria-label="验收计数">
@@ -300,7 +371,7 @@ onUnmounted(() => { ++revision; stopStream() })
             <button type="button" :aria-pressed="!comparing" @click="comparing = false"><Icon name="file" :size="14"/>运行详情</button>
             <button type="button" :aria-pressed="comparing" @click="comparing = true"><Icon name="layers" :size="14"/>版本对比</button>
           </div>
-          <RunComparison v-if="comparing && reportReady" :run="run" :runs="runs" @select-case="displayComparedCase"/>
+          <RunComparison v-if="comparing && reportReady" :run="run" :runs="runs" :project-name="activeProject?.name" @select-case="displayComparedCase"/>
           <template v-else>
           <section class="surface evidence-surface" aria-label="原始验收证据">
             <div class="surface-head">
@@ -338,12 +409,20 @@ onUnmounted(() => { ++revision; stopStream() })
           </template>
         </template>
 
+        <section v-else-if="activeProject" class="home project-home">
+          <div class="eyebrow">PROJECT / OFFLINE HTML</div>
+          <h1>{{ activeProject.name }}</h1>
+          <p>已保存这一版单文件网页，尚未在此项目留下验收记录。运行后可以查看实际断言、截图和报告。</p>
+          <div class="project-home-details"><span><Icon name="checks" :size="15"/> {{ activeProject.checks_count }} 项功能检查</span><span><Icon name="lock" :size="15"/> 不调用模型</span><span class="mono">版本 {{ activeProject.revision.slice(0,12) }}</span></div>
+          <button type="button" class="button button-main" :disabled="projectSubmitting" @click="startProject"><Icon name="play" :size="15"/> {{ projectSubmitting ? '正在开始…' : '运行项目验收' }}</button>
+        </section>
         <section v-else class="home">
           <div class="eyebrow">SHIPREADY / WORKBENCH</div>
           <h1>交付结论，要有证据。</h1>
           <p>启动一次独立验收，让运行结果、截图和问题清单留在同一份报告里。</p>
           <div class="home-actions">
             <button type="button" class="button button-main" @click="openNew"><Icon name="play" :size="16"/> {{ loading ? '新建验收' : '运行内置样例' }}</button>
+            <button type="button" class="button button-quiet" @click="showProjectImport"><Icon name="box" :size="16"/> 导入离线 HTML</button>
           </div>
           <div class="guide-visual" aria-label="验收流程介绍">
             <div class="visual-header"><span><i></i> VERIFICATION FLOW</span><span>本次尚未运行</span></div>
@@ -399,6 +478,7 @@ onUnmounted(() => { ++revision; stopStream() })
       </aside>
     </div>
 
+    <ProjectImportDialog ref="projectImportDialog" @imported="projectImported"/>
     <dialog ref="dialog" class="dialog" aria-labelledby="dialog-title">
       <form @submit.prevent="createRun">
         <div class="dialog-head">
