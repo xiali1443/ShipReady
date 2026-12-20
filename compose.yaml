@@ -1,0 +1,12 @@
+services:
+  shipready:
+    build: .
+    ports:
+      - "127.0.0.1:7860:7860"
+    volumes:
+      - shipready-data:/app/var/shipready
+    env_file:
+      - path: .env
+        required: false
+volumes:
+  shipready-data: {}

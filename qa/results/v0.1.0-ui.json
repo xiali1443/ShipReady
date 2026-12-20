@@ -1,0 +1,16 @@
+{
+  "checks_passed": true,
+  "fixtures": {
+    "good": {
+      "run_id": "a2acb1055eba4ff298862c2c77342589",
+      "passed": 7,
+      "failed": 0
+    },
+    "faulty": {
+      "run_id": "cdddf2dde71f49d08c714a05bc915290",
+      "passed": 1,
+      "failed": 6
+    }
+  },
+  "page_errors": []
+}

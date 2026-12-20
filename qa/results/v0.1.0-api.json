@@ -1,0 +1,427 @@
+{
+  "measured_at_utc": "2026-12-20T17:07:02.437367+00:00",
+  "strategy": "bundled browser fixture + mock model, operator-run",
+  "passed": true,
+  "runs": [
+    {
+      "fixture": "good",
+      "run_id": "dec4b269727649429ec97f12ce2d073d",
+      "status": "PASS",
+      "elapsed_seconds": 3.596,
+      "cases": {
+        "dashboard_load": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "dashboard_load.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 54814
+            }
+          ]
+        },
+        "save_after_reload": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "save_after_reload.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 58178
+            }
+          ]
+        },
+        "duplicate_guard": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "duplicate_guard.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 60681
+            }
+          ]
+        },
+        "search_filter": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "search_filter.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 52676
+            }
+          ]
+        },
+        "order_total": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "order_total.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 54814
+            }
+          ]
+        },
+        "export_csv": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "export_csv.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 57187
+            }
+          ]
+        },
+        "mobile_layout": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "mobile_layout.png",
+              "width": 390,
+              "height": 844,
+              "size_bytes": 48597
+            }
+          ]
+        }
+      },
+      "counted_events": 11,
+      "checks_failed": [],
+      "metrics": {
+        "tp": 0,
+        "fp": 0,
+        "tn": 7,
+        "fn": 0,
+        "unresolved": 0,
+        "expected_cases": 7,
+        "precision": null,
+        "recall": null,
+        "f1": null,
+        "false_positive_rate": 0.0,
+        "completion_rate": 1.0
+      },
+      "repeat": 1
+    },
+    {
+      "fixture": "faulty",
+      "run_id": "8c21d6b410c34318aabffd6a9fdba42f",
+      "status": "FAIL",
+      "elapsed_seconds": 3.343,
+      "cases": {
+        "dashboard_load": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "dashboard_load.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 54450
+            }
+          ]
+        },
+        "save_after_reload": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "save_after_reload.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 54450
+            }
+          ]
+        },
+        "duplicate_guard": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "duplicate_guard.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 62905
+            }
+          ]
+        },
+        "search_filter": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "search_filter.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 55286
+            }
+          ]
+        },
+        "order_total": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "order_total.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 54450
+            }
+          ]
+        },
+        "export_csv": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "export_csv.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 56826
+            }
+          ]
+        },
+        "mobile_layout": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "mobile_layout.png",
+              "width": 390,
+              "height": 844,
+              "size_bytes": 46389
+            }
+          ]
+        }
+      },
+      "counted_events": 12,
+      "checks_failed": [],
+      "metrics": {
+        "tp": 6,
+        "fp": 0,
+        "tn": 1,
+        "fn": 0,
+        "unresolved": 0,
+        "expected_cases": 7,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "false_positive_rate": 0.0,
+        "completion_rate": 1.0
+      },
+      "repeat": 1
+    },
+    {
+      "fixture": "good",
+      "run_id": "8d58caf7a03f4a1a8f7f24818c67c73e",
+      "status": "PASS",
+      "elapsed_seconds": 3.316,
+      "cases": {
+        "dashboard_load": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "dashboard_load.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 54814
+            }
+          ]
+        },
+        "save_after_reload": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "save_after_reload.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 58178
+            }
+          ]
+        },
+        "duplicate_guard": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "duplicate_guard.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 60682
+            }
+          ]
+        },
+        "search_filter": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "search_filter.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 52676
+            }
+          ]
+        },
+        "order_total": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "order_total.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 54814
+            }
+          ]
+        },
+        "export_csv": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "export_csv.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 57187
+            }
+          ]
+        },
+        "mobile_layout": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "mobile_layout.png",
+              "width": 390,
+              "height": 844,
+              "size_bytes": 48597
+            }
+          ]
+        }
+      },
+      "counted_events": 11,
+      "checks_failed": [],
+      "metrics": {
+        "tp": 0,
+        "fp": 0,
+        "tn": 7,
+        "fn": 0,
+        "unresolved": 0,
+        "expected_cases": 7,
+        "precision": null,
+        "recall": null,
+        "f1": null,
+        "false_positive_rate": 0.0,
+        "completion_rate": 1.0
+      },
+      "repeat": 2
+    },
+    {
+      "fixture": "faulty",
+      "run_id": "b5cda8b3ea584f1e9529fbb44b9f196e",
+      "status": "FAIL",
+      "elapsed_seconds": 2.711,
+      "cases": {
+        "dashboard_load": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "dashboard_load.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 54450
+            }
+          ]
+        },
+        "save_after_reload": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "save_after_reload.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 54450
+            }
+          ]
+        },
+        "duplicate_guard": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "duplicate_guard.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 62906
+            }
+          ]
+        },
+        "search_filter": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "search_filter.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 55286
+            }
+          ]
+        },
+        "order_total": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "order_total.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 54387
+            }
+          ]
+        },
+        "export_csv": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "export_csv.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 56825
+            }
+          ]
+        },
+        "mobile_layout": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "mobile_layout.png",
+              "width": 390,
+              "height": 844,
+              "size_bytes": 46389
+            }
+          ]
+        }
+      },
+      "counted_events": 12,
+      "checks_failed": [],
+      "metrics": {
+        "tp": 6,
+        "fp": 0,
+        "tn": 1,
+        "fn": 0,
+        "unresolved": 0,
+        "expected_cases": 7,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "false_positive_rate": 0.0,
+        "completion_rate": 1.0
+      },
+      "repeat": 2
+    }
+  ],
+  "suite_problems": [],
+  "metrics": {
+    "tp": 12,
+    "fp": 0,
+    "tn": 16,
+    "fn": 0,
+    "unresolved": 0,
+    "expected_cases": 28,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "false_positive_rate": 0.0,
+    "completion_rate": 1.0
+  },
+  "mean_run_seconds": 3.241,
+  "scope": "Results measure only the checked synthetic fixture cases. No live model, real application or vulnerability testing."
+}

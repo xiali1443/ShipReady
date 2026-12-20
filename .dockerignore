@@ -1,0 +1,11 @@
+.git
+.env
+.env.*
+.venv
+**/__pycache__
+var
+frontend/node_modules
+frontend/dist
+*.sqlite*
+
+.shipready_deps

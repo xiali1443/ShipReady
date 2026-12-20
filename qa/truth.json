@@ -1,0 +1,20 @@
+{
+  "good": {
+    "dashboard_load": "PASS",
+    "save_after_reload": "PASS",
+    "duplicate_guard": "PASS",
+    "search_filter": "PASS",
+    "order_total": "PASS",
+    "export_csv": "PASS",
+    "mobile_layout": "PASS"
+  },
+  "faulty": {
+    "dashboard_load": "PASS",
+    "save_after_reload": "FAIL",
+    "duplicate_guard": "FAIL",
+    "search_filter": "FAIL",
+    "order_total": "FAIL",
+    "export_csv": "FAIL",
+    "mobile_layout": "FAIL"
+  }
+}

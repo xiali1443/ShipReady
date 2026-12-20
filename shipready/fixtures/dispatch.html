@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en" data-build="__SHIPREADY_BUILD__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Dispatch Desk — Order log</title>
+<style>
+:root{font:15px/1.5 system-ui,sans-serif;color:#222b22;background:#edf0e8}
+*{box-sizing:border-box}
+body{margin:0;min-width:0}
+.top{padding:16px clamp(16px,4vw,44px);display:flex;justify-content:space-between;align-items:center;background:#222d24;color:#f9fbf6}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:.015em;white-space:nowrap}
+.logo{display:grid;place-items:center;width:28px;height:28px;border-radius:6px;background:#d8f7ae;color:#222d24}
+.badge{font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:#dcedd4}
+main{max-width:1120px;padding:28px clamp(14px,4vw,38px) 32px;margin:auto}
+.eyebrow{margin:0;color:#52604f;font:bold 11px/1.4 ui-monospace,monospace;letter-spacing:.13em;text-transform:uppercase}
+h1{font-size:clamp(28px,5vw,42px);margin:4px 0;letter-spacing:-.045em;line-height:1.14}
+.desc{margin:5px 0 18px;color:#525e50}
+.figures{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px}
+.fig,.card{background:#f9faf6;border:1px solid #d6ddcf;border-radius:10px}
+.fig{padding:12px 15px}
+.fig strong{display:block;margin-top:1px;font-size:23px;line-height:1.2;font-variant-numeric:tabular-nums}
+.card{padding:16px;margin-bottom:12px}
+.card h2{font-size:17px;margin:0 0 11px}
+form{display:grid;grid-template-columns:1fr 1.4fr .7fr .85fr max-content;gap:9px;align-items:end}
+label{font-weight:650;font-size:12px;display:block;min-width:0}
+input,button{font:inherit;min-height:39px;border-radius:6px}
+input{display:block;width:100%;min-width:0;padding:7px 9px;border:1px solid #bdcab8;background:#fff;color:#222b22}
+button{font-weight:700;border:1px solid #344334;padding:7px 13px;white-space:nowrap;background:#344334;color:#fcfff9;cursor:pointer}
+button.secondary{background:#f6faf2;color:#344334}
+button:hover{filter:brightness(1.08)}
+input:focus-visible,button:focus-visible{outline:3px solid #63a762;outline-offset:2px}
+#save-msg,#export-msg{display:block;min-height:1.2em;color:#3f623e;font-size:12px;margin-top:7px}
+.toolbar{display:flex;gap:10px;justify-content:space-between;align-items:end;margin-bottom:10px}
+.toolbar label{width:min(58%,330px)}
+table{border-collapse:collapse;width:100%;table-layout:fixed}
+th,td{text-align:left;padding:8px 5px;border-top:1px solid #e3e8df;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+th{font-size:12px;color:#4a5b47}
+td{font-size:14px}
+.footer-note{font:11px/1.4 ui-monospace,monospace;color:#4d5a4a;margin:12px 1px 0}
+@media (max-width:650px){
+main{padding-top:20px}
+.top{padding-top:13px;padding-bottom:13px}
+form{grid-template-columns:1fr 1fr;gap:8px}
+form button{grid-column:span 2;justify-self:start}
+.card{padding:11px}
+td,th{font-size:12px}
+html[data-build="faulty"] #records { min-width: 730px; }
+}
+</style>
+</head>
+<body>
+<header class="top"><div class="brand"><span class="logo" aria-hidden="true">D</span>Dispatch Desk</div><div class="badge">Training fixture</div></header>
+<main>
+<p class="eyebrow">Warehouse / 07</p>
+<h1>Order log</h1>
+<p class="desc">Capture orders, search the ledger, and export a dispatch sheet.</p>
+<div class="figures">
+<div class="fig"><div class="eyebrow">Orders</div><strong id="order-count">—</strong></div>
+<div class="fig"><div class="eyebrow">Order value</div><strong id="order-total">—</strong></div>
+</div>
+<section class="card" aria-labelledby="create-order">
+<h2 id="create-order">New order</h2>
+<form id="order-form" autocomplete="off">
+<label>Reference <input id="ref" type="text" maxlength="24" required placeholder="e.g. QA-003"></label>
+<label>Item <input id="item" type="text" maxlength="60" required placeholder="Item name"></label>
+<label>Units <input id="units" type="number" min="1" max="1000" required value="1"></label>
+<label>Unit price <input id="price" type="number" min="0" max="9999" step=".01" required placeholder="0.00"></label>
+<button type="submit">Save order</button>
+</form>
+<output id="save-msg" role="status"></output>
+</section>
+<section class="card" aria-labelledby="ledger">
+<h2 id="ledger">Dispatch ledger</h2>
+<div class="toolbar">
+<label>Search records <input type="search" id="query" placeholder="Reference or item"></label>
+<button type="button" id="export" class="secondary">Export CSV</button>
+</div>
+<table id="records"><caption hidden>Recorded dispatch orders</caption>
+<thead><tr><th scope="col">Reference</th><th scope="col">Item</th><th scope="col">Units</th><th scope="col">Unit price</th></tr></thead>
+<tbody id="entries"></tbody>
+</table>
+<output id="export-msg" role="status"></output>
+</section>
+<p class="footer-note">SHIPREADY FIXTURE / synthetic data / no external services</p>
+</main>
+<script>
+"use strict";
+const faulty = document.documentElement.dataset.build === "faulty";
+const key = "shipready.fixture.dispatch.orders.v1";
+const byId = id => document.getElementById(id);
+const baseline = [
+  {ref:"QA-001", item:"Blue Marker", units:3, cents:1250},
+  {ref:"QA-002", item:"A5 Notebook", units:2, cents:875},
+];
+function existing(){
+  if (faulty) return baseline.slice();
+  try {
+    const data=JSON.parse(localStorage.getItem(key) || "null");
+    if (Array.isArray(data) && data.every(r=>r && typeof r.ref==="string" && typeof r.item==="string" && Number.isSafeInteger(r.units) && Number.isSafeInteger(r.cents))) return data;
+  } catch(_) {}
+  return baseline.slice();
+}
+let orders=existing();
+function money(cents){return "¥" + (cents/100).toFixed(2);}
+function render(){
+  const query=byId("query").value.trim().toLowerCase();
+  const rows=faulty ? orders : orders.filter(r=>(r.ref+" "+r.item).toLowerCase().includes(query));
+  byId("entries").replaceChildren();
+  for (const row of rows) {
+    const tr=document.createElement("tr");
+    for (const value of [row.ref,row.item,String(row.units),money(row.cents)]) {
+      const cell=document.createElement("td"); cell.textContent=value; tr.append(cell);
+    }
+    byId("entries").append(tr);
+  }
+  const total=orders.reduce((sum,row)=>sum + row.cents*(faulty ? 1 : row.units),0);
+  byId("order-count").textContent=String(orders.length);
+  byId("order-total").textContent=money(total);
+}
+byId("query").addEventListener("input",render);
+byId("order-form").addEventListener("submit",event=>{
+  event.preventDefault();
+  const ref=byId("ref").value.trim().toUpperCase();
+  const item=byId("item").value.trim();
+  if (!ref || !item) {byId("save-msg").textContent="Add a reference and item.";return;}
+  if (!faulty && orders.some(row=>row.ref===ref)) {byId("save-msg").textContent="Reference already exists.";return;}
+  const units=Number(byId("units").value);
+  const cents=Math.round(Number(byId("price").value)*100);
+  if(!Number.isInteger(units) || units<1 || units>1000 || !Number.isSafeInteger(cents) || cents<0) {byId("save-msg").textContent="Check the units and price.";return;}
+  orders.push({ref,item,units,cents});
+  if(!faulty) localStorage.setItem(key,JSON.stringify(orders));
+  event.currentTarget.reset();
+  byId("save-msg").textContent="Order saved: "+ref;
+  render();
+});
+byId("export").addEventListener("click",()=>{
+  const escape=value=>'"'+String(value).replaceAll('"','""')+'"';
+  const csv=faulty?"":["Reference,Item,Units,Unit Price",...orders.map(r=>[r.ref,r.item,r.units,(r.cents/100).toFixed(2)].map(escape).join(","))].join("\r\n")+"\r\n";
+  const objectUrl=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));
+  const download=document.createElement("a");
+  download.href=objectUrl;download.download="dispatch.csv";document.body.append(download);download.click();download.remove();
+  setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
+  byId("export-msg").textContent="Dispatch sheet downloaded.";
+});
+render();
+</script>
+</body>
+</html>
