@@ -23,6 +23,7 @@ import sys
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 from uuid import uuid4
+from zipfile import ZipFile
 
 from qa.benchmark import CheckFailure, Client, check_fixture, load_truth, require
 from qa.regression_smoke import write_json
@@ -48,13 +49,25 @@ ENV_ALLOW = {
     'APPDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMDATA', 'HOMEDRIVE', 'HOMEPATH',
     'TEMP', 'TMP', 'TMPDIR', 'HOME', 'LANG', 'LANGUAGE', 'LC_ALL', 'TERM', 'TZ', 'CI',
     'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
-    'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE', 'PLAYWRIGHT_BROWSERS_PATH',
+    'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE', 'NODE_EXTRA_CA_CERTS', 'PIP_CERT', 'PLAYWRIGHT_BROWSERS_PATH',
     'SHIPREADY_CHROMIUM_EXECUTABLE', 'PIP_CACHE_DIR', 'NPM_CONFIG_CACHE',
 }
 
 
-def stage_source(destination: Path) -> None:
+def stage_source(destination: Path, *, git_archive: bool) -> str | None:
     destination.mkdir()
+    if git_archive:
+        revision = subprocess.check_output(['git', 'rev-parse', '--verify', 'HEAD^{commit}'], cwd=REPO, text=True).strip()
+        require(re.fullmatch(r'[a-f0-9]{40,64}', revision) is not None, 'unable to identify the exact archive commit')
+        archive = destination.parent / 'shipready-release-source.zip'
+        subprocess.run(['git', 'archive', '--format=zip', '-o', str(archive), revision], cwd=REPO,
+                       stdin=subprocess.DEVNULL, capture_output=True, timeout=90, check=True)
+        # The only archive accepted here is from the trusted local checkout.
+        # No user-supplied path or uploaded archive is accepted.
+        with ZipFile(archive) as zipped:
+            zipped.extractall(destination)
+        require(not (destination / '.env').exists(), 'a committed .env unexpectedly appeared in the release source')
+        return revision
     for name in SOURCE_FILES:
         source = REPO / name
         if source.is_file():
@@ -63,6 +76,7 @@ def stage_source(destination: Path) -> None:
         source = REPO / name
         if source.is_dir():
             shutil.copytree(source, destination / name, ignore=NEVER_COPY)
+    return None
 
 
 def launch_env(base: Path, mode: str) -> dict[str, str]:
@@ -290,9 +304,9 @@ def capture_fixture_trace(client: Client, launcher: Launcher) -> None:
         return
 
 
-def qualify(mode: str, base: Path, logs: Path, version: str, timeout: float) -> dict:
+def qualify(mode: str, base: Path, logs: Path, version: str, timeout: float, *, git_archive: bool) -> dict:
     source = base / 'ShipReady 验收 Sample'
-    stage_source(source)
+    revision = stage_source(source, git_archive=git_archive)
     launcher = Launcher(mode, source, base, logs, timeout)
     client = Client(PORT, 5)
     try:
@@ -321,6 +335,7 @@ def qualify(mode: str, base: Path, logs: Path, version: str, timeout: float) -> 
         require(compare(client, repeat['id'], result['current']['id'], FORWARD) == result['imported_comparison'],
                 'historical run failed to reproduce cross-revision classifications after restart')
         return {'passed': True, 'mode': mode, 'platform': platform.platform(), 'app_version': version,
+                'source': 'git_archive_head' if git_archive else 'working_files', 'archived_commit': revision,
                 'entrypoint': {'windows': 'Start-ShipReady.cmd', 'linux': 'bash start.sh',
                                'docker': 'docker compose up --build --wait'}[mode],
                 'staged_path_contains_spaces_and_cjk': True, 'workbench_assets_served': assets,
@@ -349,6 +364,7 @@ def main() -> int:
     parser.add_argument('--log-dir', type=Path, help='Optional durable diagnostics directory (must be empty)')
     parser.add_argument('--expected-version', default=__version__)
     parser.add_argument('--startup-timeout', type=float, default=780)
+    parser.add_argument('--from-git-archive', action='store_true', help='Stage a ZIP of the exact committed HEAD (not working files)')
     options = parser.parse_args()
     if (options.mode == 'windows' and os.name != 'nt') or (options.mode in {'linux', 'docker'} and sys.platform != 'linux'):
         parser.error('use a real matching Windows, Linux or Docker-on-Linux runner')
@@ -362,7 +378,8 @@ def main() -> int:
         log_dir = base / 'logs'
         log_dir.mkdir()
         try:
-            result = qualify(options.mode, base, log_dir, options.expected_version, options.startup_timeout)
+            result = qualify(options.mode, base, log_dir, options.expected_version, options.startup_timeout,
+                             git_archive=options.from_git_archive)
         except (CheckFailure, OSError, ValueError, subprocess.SubprocessError) as exc:
             for log_file in sorted(log_dir.glob('*.log')):
                 detail = safe_log(log_file.read_text(encoding='utf-8', errors='replace')[-4500:])
