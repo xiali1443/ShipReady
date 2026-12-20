@@ -1100,11 +1100,7 @@
 				"chroot"
 			],
 			"action": "SCMP_ACT_ALLOW",
-			"includes": {
-				"caps": [
-					"CAP_SYS_CHROOT"
-				]
-			}
+      "comment": "Chromium chroot in its created user namespace; the kernel still checks namespace capabilities"
 		},
 		{
 			"names": [
