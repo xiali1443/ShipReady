@@ -1,0 +1,19 @@
+{
+  "passed": true,
+  "current_run": "c45d87e7b1aa4fdfa5c129a5b8c46b4d",
+  "baseline_runs": {
+    "good": "a9382c3a7f2049bc8ca5faf0a2f7d0f5",
+    "faulty": "d466a3c371254dbeaa569dee813d10c2"
+  },
+  "checks": {
+    "browser_submission": true,
+    "correct_live_comparison_counts": true,
+    "filter": true,
+    "correctly_bound_loaded_images": true,
+    "markdown_download": true,
+    "change_baseline": true,
+    "mobile_width_390": true,
+    "return_to_run_details": true
+  },
+  "page_errors": []
+}

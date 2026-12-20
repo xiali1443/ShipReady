@@ -7,6 +7,7 @@ do not count stub evidence as evidence of browser or model functionality.
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import tempfile
@@ -94,6 +95,56 @@ class BackendTests(unittest.TestCase):
         with TestClient(self.app()) as c:
             self.assertEqual(c.get("/api/runs").json()[0], done)
 
+    def test_comparison_needs_intact_evidence_and_keeps_originals(self):
+        # A one-pixel image used to test file binding, not browser behavior.
+        png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aJ1sAAAAASUVORK5CYII=")
+
+        async def controlled(fixture, mode, directory, _emit):
+            (directory / "contract.png").write_bytes(png)
+            status = "PASS" if fixture == "good" else "FAIL"
+            return {
+                "status": status, "model_mode": mode,
+                "cases": [{"id": "required", "title": "Required step", "status": status,
+                           "expected": "Exactly one result.", "actual": "Controlled seam.",
+                           "evidence": ["contract.png"]}],
+                "requirement_refs": [{"case_id": "required", "requirement_id": "REQ-001",
+                                      "source": "fixture.md", "start_line": 1, "end_line": 3}],
+            }
+
+        with TestClient(self.app(controlled)) as c:
+            root = "/api/runs/"
+            good_id = c.post(root.rstrip("/"), json={"fixture": "good"}).json()["id"]
+            bad_id = c.post(root.rstrip("/"), json={"fixture": "faulty"}).json()["id"]
+            good, bad = wait_run(c, good_id), wait_run(c, bad_id)
+            self.assertRegex(good["metadata"]["fixture_revision"], r"^[0-9a-f]{64}$")
+            self.assertNotEqual(good["metadata"]["fixture_revision"], bad["metadata"]["fixture_revision"])
+
+            endpoint = root + bad_id + "/compare"
+            self.assertEqual(c.get(endpoint).status_code, 422)
+            self.assertEqual(c.get(endpoint, params={"baseline": "unknown"}).status_code, 404)
+            self.assertEqual(c.get(endpoint, params={"baseline": bad_id}).status_code, 422)
+            report = c.get(endpoint, params={"baseline": good_id}).json()
+            self.assertEqual(report["status"], "COMPARED")
+            self.assertEqual(report["counts"]["REGRESSION"], 1)
+            self.assertEqual(report["cases"][0]["current_evidence"], ["contract.png"])
+            md = c.get(endpoint + ".md", params={"baseline": good_id})
+            self.assertEqual(md.status_code, 200)
+            self.assertIn("attachment", md.headers["content-disposition"])
+            self.assertIn("REGRESSION", md.text)
+            self.assertIn(f"{root}{good_id}/artifacts/contract.png", md.text)
+
+            evidence = self.data / "evidence" / bad_id / "contract.png"
+            changed = bytearray(png)
+            changed[-5] ^= 1  # Same length; only a digest check catches the file change.
+            evidence.write_bytes(changed)
+            report = c.get(endpoint, params={"baseline": good_id}).json()
+            self.assertEqual(report["counts"]["REGRESSION"], 0)
+            self.assertEqual(report["counts"]["INCOMPARABLE"], 1)
+            self.assertEqual(report["cases"][0]["reason_code"], "SCREENSHOT_UNCONFIRMED")
+            self.assertEqual(report["cases"][0]["current_evidence"], [])
+            self.assertEqual(c.get(root + bad_id).json(), bad)
+            self.assertEqual(c.get(root + good_id).json(), good)
+
     def test_no_evidence_cannot_pass(self):
         async def empty(fixture, mode, directory, emit):
             return {"status": "PASS", "model_mode": mode, "cases": [
@@ -121,6 +172,8 @@ class BackendTests(unittest.TestCase):
             main = c.post("/api/runs", json={"fixture": "good"}).json()["id"]
             self.assertTrue(entered.wait(1))
             queued = c.post("/api/runs", json={"fixture": "good"}).json()["id"]
+            compare_url = f"/api/runs/{queued}/compare"
+            self.assertEqual(c.get(compare_url, params={"baseline": main}).status_code, 409)
             self.assertEqual(c.delete(f"/api/runs/{queued}").json()["status"], "CANCELLED")
             self.assertEqual(c.delete(f"/api/runs/{main}").json()["status"], "CANCELLED")
             self.assertTrue(interrupted.wait(1))

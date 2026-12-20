@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import hashlib
 import io
 import json
 import os
@@ -39,6 +40,27 @@ class _Case:
     expected: str
     check: _Check
     mobile: bool = False
+
+
+def _validate_fixture(fixture: str) -> None:
+    if not isinstance(fixture, str) or fixture not in _FIXTURE_IDS:
+        raise ValueError("fixture must be 'good' or 'faulty'")
+
+
+def _fixture_source() -> bytes:
+    # Match the universal-newline behavior of the prior text read. Different
+    # Git autocrlf settings must not make the same bundled fixture look new.
+    return _FIXTURE_HTML.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+
+def _fixture_digest(fixture: str, source: bytes) -> str:
+    return hashlib.sha256(b"shipready-dispatch-v1\0" + fixture.encode("ascii") + b"\0" + source).hexdigest()
+
+
+def fixture_revision(fixture: str) -> str:
+    """SHA-256 hex identity of a bundled fixture variant's canonical source."""
+    _validate_fixture(fixture)
+    return _fixture_digest(fixture, _fixture_source())
 
 
 async def _refs(page: Any) -> list[str]:
@@ -210,7 +232,9 @@ async def _launch(playwright: Any) -> Any:
         return await launch(executable_path=system, timeout=8000)
 
 
-async def _case_in_browser(browser: Any, html: str, evidence_dir: Path, case: _Case) -> dict[str, Any]:
+async def _case_in_browser(
+    browser: Any, html: str, revision: str, evidence_dir: Path, case: _Case
+) -> dict[str, Any]:
     context = await browser.new_context(
         viewport=_VIEW_MOBILE if case.mobile else _VIEW_DESKTOP,
         is_mobile=case.mobile,
@@ -257,6 +281,7 @@ async def _case_in_browser(browser: Any, html: str, evidence_dir: Path, case: _C
             structured = {
                 "case_id": case.id,
                 "fixture": await page.locator("html").get_attribute("data-build"),
+                "fixture_revision": revision,
                 "browser_url": _FIXTURE_URL,
                 "viewport": _VIEW_MOBILE if case.mobile else _VIEW_DESKTOP,
                 "expected": case.expected,
@@ -283,14 +308,15 @@ async def run_fixture(fixture: str, evidence_dir: Path) -> list[dict[str, Any]]:
     Unknown fixture names raise ValueError before reading any source or opening a
     browser. Infrastructure failure yields BLOCKED, never an inferred verdict.
     """
-    if not isinstance(fixture, str) or fixture not in _FIXTURE_IDS:
-        raise ValueError("fixture must be 'good' or 'faulty'")
+    _validate_fixture(fixture)
     try:
         evidence_dir = Path(evidence_dir)
         if evidence_dir.is_symlink():
             raise ValueError("artifact directory cannot be a symlink")
         evidence_dir.mkdir(parents=True, exist_ok=True)
-        html = _FIXTURE_HTML.read_text(encoding="utf-8").replace("__SHIPREADY_BUILD__", fixture)
+        source = _fixture_source()
+        revision = _fixture_digest(fixture, source)
+        html = source.decode("utf-8").replace("__SHIPREADY_BUILD__", fixture)
     except (OSError, ValueError):
         return [_result(case, "BLOCKED", "内置示例或证据目录不可用。") for case in _CASES]
 
@@ -307,7 +333,7 @@ async def run_fixture(fixture: str, evidence_dir: Path) -> list[dict[str, Any]]:
                 for case in _CASES:
                     try:
                         verdict = await asyncio.wait_for(
-                            _case_in_browser(browser, html, evidence_dir, case),
+                            _case_in_browser(browser, html, revision, evidence_dir, case),
                             timeout=24,
                         )
                     except Exception as exc:

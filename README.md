@@ -1,7 +1,7 @@
 # ShipReady
 **AI 原生软件交付验收工作台 · Functional verification with runtime evidence**
 
-ShipReady 的第一版把七条可复现的业务验收跑成一条闭环：选择样例 → 运行 Playwright → 复核证据 → 导出报告。它检查的不只是“按钮能点”，还包括刷新后数据是否真的还在、导出的 CSV 是否真的有数据、看板金额是否正确。
+ShipReady把七条可复现的业务验收跑成一条闭环：选择样例 → 运行 Playwright → 复核证据 → 导出报告。它检查的不只是“按钮能点”，还包括刷新后数据是否真的还在、导出的 CSV 是否真的有数据、看板金额是否正确。
 
 ![缺陷样例实测：测试结果、证据截图与执行记录](docs/images/workbench.png)
 
@@ -13,7 +13,7 @@ ShipReady 的第一版把七条可复现的业务验收跑成一条闭环：选�
 - **macOS / Linux：** 在仓库根目录运行 `./start.sh`，访问同一地址。Linux 若缺少 Chromium 系统依赖，参见 [Playwright 官方安装说明](https://playwright.dev/python/docs/intro)。
 - **Docker（配置已提供）：** `docker compose up --build`；停止用 `docker compose down`。端口只绑定本机，不将内部验收工作台暴露到公网。
 
-先选 **健康样例**，再跑 **故障样例**。每条测试能看到预期、实测、截图与相关文件；运行结束后可导出证据报告。刷新不丢失历史（本地 SQLite），样例数据则每次用隔离的浏览器上下文启动。
+先选 **健康样例**，再跑 **故障样例**。每条测试能看到预期、实测、截图与相关文件；运行结束后可导出证据报告。刷新不丢失历史（本地 SQLite），样例数据则每次用隔离的浏览器上下文启动。打开「回归对比」，可以选择一次完成的运行为基线，查看真实回归、已修复项及不可比项。
 
 ## 模型不是裁判
 
@@ -38,6 +38,6 @@ python -m pytest -q
 ```
 
 - [架构](docs/ARCHITECTURE.md) · [接口](docs/API.md) · [执行器](docs/RUNNER.md)
-- [知识检索与 MCP](docs/KNOWLEDGE.md) · [独立 QA](qa/README.md) · [v0.1.0 实测报告](qa/V0.1.0.md) · [路线图](ROADMAP.md)
+- [知识检索与 MCP](docs/KNOWLEDGE.md) · [独立 QA](qa/README.md) · [v0.1.0 实测报告](qa/V0.1.0.md) · [回归说明](docs/REGRESSION.md) · [路线图](ROADMAP.md)
 
 > 本次发布未启用 GitHub Actions。已运行的独立验收记录在上方 QA 报告；[CI 模板](docs/github-actions-ci.example.yml)仅作为文档提供。

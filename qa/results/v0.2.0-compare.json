@@ -1,0 +1,1077 @@
+{
+  "passed": true,
+  "measured_at_utc": "2026-12-20T17:12:13.747681+00:00",
+  "archived_version": "0.1.0",
+  "current_version": "0.2.0",
+  "historical_snapshots_preserved": 2,
+  "fresh_real_browser_runs": {
+    "good": {
+      "fixture": "good",
+      "run_id": "02197369a0314e3caa76ee582705612e",
+      "status": "PASS",
+      "elapsed_seconds": 3.939,
+      "cases": {
+        "dashboard_load": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "dashboard_load.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 54814
+            }
+          ]
+        },
+        "save_after_reload": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "save_after_reload.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 58178
+            }
+          ]
+        },
+        "duplicate_guard": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "duplicate_guard.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 60682
+            }
+          ]
+        },
+        "search_filter": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "search_filter.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 52676
+            }
+          ]
+        },
+        "order_total": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "order_total.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 54814
+            }
+          ]
+        },
+        "export_csv": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "export_csv.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 57185
+            }
+          ]
+        },
+        "mobile_layout": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "mobile_layout.png",
+              "width": 390,
+              "height": 844,
+              "size_bytes": 48597
+            }
+          ]
+        }
+      },
+      "counted_events": 11,
+      "checks_failed": [],
+      "metrics": {
+        "tp": 0,
+        "fp": 0,
+        "tn": 7,
+        "fn": 0,
+        "unresolved": 0,
+        "expected_cases": 7,
+        "precision": null,
+        "recall": null,
+        "f1": null,
+        "false_positive_rate": 0.0,
+        "completion_rate": 1.0
+      }
+    },
+    "faulty": {
+      "fixture": "faulty",
+      "run_id": "4f7c3a6dc8f9452ba541cc841084a4c4",
+      "status": "FAIL",
+      "elapsed_seconds": 3.02,
+      "cases": {
+        "dashboard_load": {
+          "status": "PASS",
+          "screenshots": [
+            {
+              "file": "dashboard_load.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 54450
+            }
+          ]
+        },
+        "save_after_reload": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "save_after_reload.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 54450
+            }
+          ]
+        },
+        "duplicate_guard": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "duplicate_guard.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 62905
+            }
+          ]
+        },
+        "search_filter": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "search_filter.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 55286
+            }
+          ]
+        },
+        "order_total": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "order_total.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 54387
+            }
+          ]
+        },
+        "export_csv": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "export_csv.png",
+              "width": 1280,
+              "height": 860,
+              "size_bytes": 56826
+            }
+          ]
+        },
+        "mobile_layout": {
+          "status": "FAIL",
+          "screenshots": [
+            {
+              "file": "mobile_layout.png",
+              "width": 390,
+              "height": 844,
+              "size_bytes": 46389
+            }
+          ]
+        }
+      },
+      "counted_events": 12,
+      "checks_failed": [],
+      "metrics": {
+        "tp": 6,
+        "fp": 0,
+        "tn": 1,
+        "fn": 0,
+        "unresolved": 0,
+        "expected_cases": 7,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "false_positive_rate": 0.0,
+        "completion_rate": 1.0
+      }
+    }
+  },
+  "comparisons": {
+    "good_to_faulty": {
+      "baseline_id": "a9382c3a7f2049bc8ca5faf0a2f7d0f5",
+      "current_id": "4f7c3a6dc8f9452ba541cc841084a4c4",
+      "status": "COMPARED",
+      "counts": {
+        "REGRESSION": 6,
+        "FIXED": 0,
+        "STILL_FAILING": 0,
+        "UNCHANGED_PASS": 1,
+        "INCOMPARABLE": 0
+      },
+      "cases": [
+        {
+          "id": "dashboard_load",
+          "title": "打开订单工作台",
+          "category": "UNCHANGED_PASS",
+          "baseline_status": "PASS",
+          "current_status": "PASS",
+          "reason": "两个版本均满足同一验收标准。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "dashboard_load.png",
+            "dashboard_load.observation.json"
+          ],
+          "current_evidence": [
+            "dashboard_load.png",
+            "dashboard_load.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-100",
+          "current_requirement_id": "REQ-100"
+        },
+        {
+          "id": "save_after_reload",
+          "title": "保存后刷新仍有记录",
+          "category": "REGRESSION",
+          "baseline_status": "PASS",
+          "current_status": "FAIL",
+          "reason": "同一验收标准下，基线通过，当前失败。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "save_after_reload.png",
+            "save_after_reload.observation.json"
+          ],
+          "current_evidence": [
+            "save_after_reload.png",
+            "save_after_reload.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-101",
+          "current_requirement_id": "REQ-101"
+        },
+        {
+          "id": "duplicate_guard",
+          "title": "重复提交不创建第二条订单",
+          "category": "REGRESSION",
+          "baseline_status": "PASS",
+          "current_status": "FAIL",
+          "reason": "同一验收标准下，基线通过，当前失败。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "duplicate_guard.png",
+            "duplicate_guard.observation.json"
+          ],
+          "current_evidence": [
+            "duplicate_guard.png",
+            "duplicate_guard.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-106",
+          "current_requirement_id": "REQ-106"
+        },
+        {
+          "id": "search_filter",
+          "title": "按商品名检索",
+          "category": "REGRESSION",
+          "baseline_status": "PASS",
+          "current_status": "FAIL",
+          "reason": "同一验收标准下，基线通过，当前失败。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "search_filter.png",
+            "search_filter.observation.json"
+          ],
+          "current_evidence": [
+            "search_filter.png",
+            "search_filter.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-102",
+          "current_requirement_id": "REQ-102"
+        },
+        {
+          "id": "order_total",
+          "title": "订单金额计算",
+          "category": "REGRESSION",
+          "baseline_status": "PASS",
+          "current_status": "FAIL",
+          "reason": "同一验收标准下，基线通过，当前失败。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "order_total.png",
+            "order_total.observation.json"
+          ],
+          "current_evidence": [
+            "order_total.png",
+            "order_total.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-104",
+          "current_requirement_id": "REQ-104"
+        },
+        {
+          "id": "export_csv",
+          "title": "CSV 下载内容",
+          "category": "REGRESSION",
+          "baseline_status": "PASS",
+          "current_status": "FAIL",
+          "reason": "同一验收标准下，基线通过，当前失败。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "export_csv.png",
+            "export_csv.observation.json",
+            "actual-export.csv"
+          ],
+          "current_evidence": [
+            "export_csv.png",
+            "export_csv.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-103",
+          "current_requirement_id": "REQ-103"
+        },
+        {
+          "id": "mobile_layout",
+          "title": "窄屏宽度与导出按钮",
+          "category": "REGRESSION",
+          "baseline_status": "PASS",
+          "current_status": "FAIL",
+          "reason": "同一验收标准下，基线通过，当前失败。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "mobile_layout.png",
+            "mobile_layout.observation.json"
+          ],
+          "current_evidence": [
+            "mobile_layout.png",
+            "mobile_layout.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-105",
+          "current_requirement_id": "REQ-105"
+        }
+      ],
+      "metadata": {
+        "baseline_model_mode": "mock",
+        "current_model_mode": "mock",
+        "mixed_model_modes": false,
+        "functional_only": true
+      }
+    },
+    "faulty_to_good": {
+      "baseline_id": "d466a3c371254dbeaa569dee813d10c2",
+      "current_id": "02197369a0314e3caa76ee582705612e",
+      "status": "COMPARED",
+      "counts": {
+        "REGRESSION": 0,
+        "FIXED": 6,
+        "STILL_FAILING": 0,
+        "UNCHANGED_PASS": 1,
+        "INCOMPARABLE": 0
+      },
+      "cases": [
+        {
+          "id": "dashboard_load",
+          "title": "打开订单工作台",
+          "category": "UNCHANGED_PASS",
+          "baseline_status": "PASS",
+          "current_status": "PASS",
+          "reason": "两个版本均满足同一验收标准。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "dashboard_load.png",
+            "dashboard_load.observation.json"
+          ],
+          "current_evidence": [
+            "dashboard_load.png",
+            "dashboard_load.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-100",
+          "current_requirement_id": "REQ-100"
+        },
+        {
+          "id": "save_after_reload",
+          "title": "保存后刷新仍有记录",
+          "category": "FIXED",
+          "baseline_status": "FAIL",
+          "current_status": "PASS",
+          "reason": "同一验收标准下，基线失败，当前通过。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "save_after_reload.png",
+            "save_after_reload.observation.json"
+          ],
+          "current_evidence": [
+            "save_after_reload.png",
+            "save_after_reload.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-101",
+          "current_requirement_id": "REQ-101"
+        },
+        {
+          "id": "duplicate_guard",
+          "title": "重复提交不创建第二条订单",
+          "category": "FIXED",
+          "baseline_status": "FAIL",
+          "current_status": "PASS",
+          "reason": "同一验收标准下，基线失败，当前通过。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "duplicate_guard.png",
+            "duplicate_guard.observation.json"
+          ],
+          "current_evidence": [
+            "duplicate_guard.png",
+            "duplicate_guard.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-106",
+          "current_requirement_id": "REQ-106"
+        },
+        {
+          "id": "search_filter",
+          "title": "按商品名检索",
+          "category": "FIXED",
+          "baseline_status": "FAIL",
+          "current_status": "PASS",
+          "reason": "同一验收标准下，基线失败，当前通过。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "search_filter.png",
+            "search_filter.observation.json"
+          ],
+          "current_evidence": [
+            "search_filter.png",
+            "search_filter.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-102",
+          "current_requirement_id": "REQ-102"
+        },
+        {
+          "id": "order_total",
+          "title": "订单金额计算",
+          "category": "FIXED",
+          "baseline_status": "FAIL",
+          "current_status": "PASS",
+          "reason": "同一验收标准下，基线失败，当前通过。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "order_total.png",
+            "order_total.observation.json"
+          ],
+          "current_evidence": [
+            "order_total.png",
+            "order_total.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-104",
+          "current_requirement_id": "REQ-104"
+        },
+        {
+          "id": "export_csv",
+          "title": "CSV 下载内容",
+          "category": "FIXED",
+          "baseline_status": "FAIL",
+          "current_status": "PASS",
+          "reason": "同一验收标准下，基线失败，当前通过。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "export_csv.png",
+            "export_csv.observation.json"
+          ],
+          "current_evidence": [
+            "export_csv.png",
+            "export_csv.observation.json",
+            "actual-export.csv"
+          ],
+          "baseline_requirement_id": "REQ-103",
+          "current_requirement_id": "REQ-103"
+        },
+        {
+          "id": "mobile_layout",
+          "title": "窄屏宽度与导出按钮",
+          "category": "FIXED",
+          "baseline_status": "FAIL",
+          "current_status": "PASS",
+          "reason": "同一验收标准下，基线失败，当前通过。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "mobile_layout.png",
+            "mobile_layout.observation.json"
+          ],
+          "current_evidence": [
+            "mobile_layout.png",
+            "mobile_layout.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-105",
+          "current_requirement_id": "REQ-105"
+        }
+      ],
+      "metadata": {
+        "baseline_model_mode": "mock",
+        "current_model_mode": "mock",
+        "mixed_model_modes": false,
+        "functional_only": true
+      }
+    },
+    "good_to_good": {
+      "baseline_id": "a9382c3a7f2049bc8ca5faf0a2f7d0f5",
+      "current_id": "02197369a0314e3caa76ee582705612e",
+      "status": "COMPARED",
+      "counts": {
+        "REGRESSION": 0,
+        "FIXED": 0,
+        "STILL_FAILING": 0,
+        "UNCHANGED_PASS": 7,
+        "INCOMPARABLE": 0
+      },
+      "cases": [
+        {
+          "id": "dashboard_load",
+          "title": "打开订单工作台",
+          "category": "UNCHANGED_PASS",
+          "baseline_status": "PASS",
+          "current_status": "PASS",
+          "reason": "两个版本均满足同一验收标准。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "dashboard_load.png",
+            "dashboard_load.observation.json"
+          ],
+          "current_evidence": [
+            "dashboard_load.png",
+            "dashboard_load.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-100",
+          "current_requirement_id": "REQ-100"
+        },
+        {
+          "id": "save_after_reload",
+          "title": "保存后刷新仍有记录",
+          "category": "UNCHANGED_PASS",
+          "baseline_status": "PASS",
+          "current_status": "PASS",
+          "reason": "两个版本均满足同一验收标准。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "save_after_reload.png",
+            "save_after_reload.observation.json"
+          ],
+          "current_evidence": [
+            "save_after_reload.png",
+            "save_after_reload.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-101",
+          "current_requirement_id": "REQ-101"
+        },
+        {
+          "id": "duplicate_guard",
+          "title": "重复提交不创建第二条订单",
+          "category": "UNCHANGED_PASS",
+          "baseline_status": "PASS",
+          "current_status": "PASS",
+          "reason": "两个版本均满足同一验收标准。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "duplicate_guard.png",
+            "duplicate_guard.observation.json"
+          ],
+          "current_evidence": [
+            "duplicate_guard.png",
+            "duplicate_guard.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-106",
+          "current_requirement_id": "REQ-106"
+        },
+        {
+          "id": "search_filter",
+          "title": "按商品名检索",
+          "category": "UNCHANGED_PASS",
+          "baseline_status": "PASS",
+          "current_status": "PASS",
+          "reason": "两个版本均满足同一验收标准。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "search_filter.png",
+            "search_filter.observation.json"
+          ],
+          "current_evidence": [
+            "search_filter.png",
+            "search_filter.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-102",
+          "current_requirement_id": "REQ-102"
+        },
+        {
+          "id": "order_total",
+          "title": "订单金额计算",
+          "category": "UNCHANGED_PASS",
+          "baseline_status": "PASS",
+          "current_status": "PASS",
+          "reason": "两个版本均满足同一验收标准。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "order_total.png",
+            "order_total.observation.json"
+          ],
+          "current_evidence": [
+            "order_total.png",
+            "order_total.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-104",
+          "current_requirement_id": "REQ-104"
+        },
+        {
+          "id": "export_csv",
+          "title": "CSV 下载内容",
+          "category": "UNCHANGED_PASS",
+          "baseline_status": "PASS",
+          "current_status": "PASS",
+          "reason": "两个版本均满足同一验收标准。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "export_csv.png",
+            "export_csv.observation.json",
+            "actual-export.csv"
+          ],
+          "current_evidence": [
+            "export_csv.png",
+            "export_csv.observation.json",
+            "actual-export.csv"
+          ],
+          "baseline_requirement_id": "REQ-103",
+          "current_requirement_id": "REQ-103"
+        },
+        {
+          "id": "mobile_layout",
+          "title": "窄屏宽度与导出按钮",
+          "category": "UNCHANGED_PASS",
+          "baseline_status": "PASS",
+          "current_status": "PASS",
+          "reason": "两个版本均满足同一验收标准。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "mobile_layout.png",
+            "mobile_layout.observation.json"
+          ],
+          "current_evidence": [
+            "mobile_layout.png",
+            "mobile_layout.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-105",
+          "current_requirement_id": "REQ-105"
+        }
+      ],
+      "metadata": {
+        "baseline_model_mode": "mock",
+        "current_model_mode": "mock",
+        "mixed_model_modes": false,
+        "functional_only": true
+      }
+    },
+    "faulty_to_faulty": {
+      "baseline_id": "d466a3c371254dbeaa569dee813d10c2",
+      "current_id": "4f7c3a6dc8f9452ba541cc841084a4c4",
+      "status": "COMPARED",
+      "counts": {
+        "REGRESSION": 0,
+        "FIXED": 0,
+        "STILL_FAILING": 6,
+        "UNCHANGED_PASS": 1,
+        "INCOMPARABLE": 0
+      },
+      "cases": [
+        {
+          "id": "dashboard_load",
+          "title": "打开订单工作台",
+          "category": "UNCHANGED_PASS",
+          "baseline_status": "PASS",
+          "current_status": "PASS",
+          "reason": "两个版本均满足同一验收标准。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "dashboard_load.png",
+            "dashboard_load.observation.json"
+          ],
+          "current_evidence": [
+            "dashboard_load.png",
+            "dashboard_load.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-100",
+          "current_requirement_id": "REQ-100"
+        },
+        {
+          "id": "save_after_reload",
+          "title": "保存后刷新仍有记录",
+          "category": "STILL_FAILING",
+          "baseline_status": "FAIL",
+          "current_status": "FAIL",
+          "reason": "两个版本均不满足同一验收标准。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "save_after_reload.png",
+            "save_after_reload.observation.json"
+          ],
+          "current_evidence": [
+            "save_after_reload.png",
+            "save_after_reload.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-101",
+          "current_requirement_id": "REQ-101"
+        },
+        {
+          "id": "duplicate_guard",
+          "title": "重复提交不创建第二条订单",
+          "category": "STILL_FAILING",
+          "baseline_status": "FAIL",
+          "current_status": "FAIL",
+          "reason": "两个版本均不满足同一验收标准。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "duplicate_guard.png",
+            "duplicate_guard.observation.json"
+          ],
+          "current_evidence": [
+            "duplicate_guard.png",
+            "duplicate_guard.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-106",
+          "current_requirement_id": "REQ-106"
+        },
+        {
+          "id": "search_filter",
+          "title": "按商品名检索",
+          "category": "STILL_FAILING",
+          "baseline_status": "FAIL",
+          "current_status": "FAIL",
+          "reason": "两个版本均不满足同一验收标准。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "search_filter.png",
+            "search_filter.observation.json"
+          ],
+          "current_evidence": [
+            "search_filter.png",
+            "search_filter.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-102",
+          "current_requirement_id": "REQ-102"
+        },
+        {
+          "id": "order_total",
+          "title": "订单金额计算",
+          "category": "STILL_FAILING",
+          "baseline_status": "FAIL",
+          "current_status": "FAIL",
+          "reason": "两个版本均不满足同一验收标准。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "order_total.png",
+            "order_total.observation.json"
+          ],
+          "current_evidence": [
+            "order_total.png",
+            "order_total.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-104",
+          "current_requirement_id": "REQ-104"
+        },
+        {
+          "id": "export_csv",
+          "title": "CSV 下载内容",
+          "category": "STILL_FAILING",
+          "baseline_status": "FAIL",
+          "current_status": "FAIL",
+          "reason": "两个版本均不满足同一验收标准。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "export_csv.png",
+            "export_csv.observation.json"
+          ],
+          "current_evidence": [
+            "export_csv.png",
+            "export_csv.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-103",
+          "current_requirement_id": "REQ-103"
+        },
+        {
+          "id": "mobile_layout",
+          "title": "窄屏宽度与导出按钮",
+          "category": "STILL_FAILING",
+          "baseline_status": "FAIL",
+          "current_status": "FAIL",
+          "reason": "两个版本均不满足同一验收标准。",
+          "reason_code": "SAME_CRITERION",
+          "baseline_evidence": [
+            "mobile_layout.png",
+            "mobile_layout.observation.json"
+          ],
+          "current_evidence": [
+            "mobile_layout.png",
+            "mobile_layout.observation.json"
+          ],
+          "baseline_requirement_id": "REQ-105",
+          "current_requirement_id": "REQ-105"
+        }
+      ],
+      "metadata": {
+        "baseline_model_mode": "mock",
+        "current_model_mode": "mock",
+        "mixed_model_modes": false,
+        "functional_only": true
+      }
+    }
+  },
+  "blocked_comparison": {
+    "baseline_id": "a9382c3a7f2049bc8ca5faf0a2f7d0f5",
+    "current_id": "404cebeecd424829b338c6ea83bc3d7d",
+    "status": "INCOMPARABLE",
+    "counts": {
+      "REGRESSION": 0,
+      "FIXED": 0,
+      "STILL_FAILING": 0,
+      "UNCHANGED_PASS": 0,
+      "INCOMPARABLE": 7
+    },
+    "cases": [
+      {
+        "id": "dashboard_load",
+        "title": "打开订单工作台",
+        "category": "INCOMPARABLE",
+        "baseline_status": "PASS",
+        "current_status": null,
+        "reason": "其中一轮未完成、已阻塞、已取消或未验证，或运行模式记录无效。",
+        "reason_code": "RUN_NOT_COMPARABLE",
+        "baseline_evidence": [
+          "dashboard_load.png",
+          "dashboard_load.observation.json"
+        ],
+        "current_evidence": [],
+        "baseline_requirement_id": "REQ-100",
+        "current_requirement_id": null
+      },
+      {
+        "id": "save_after_reload",
+        "title": "保存后刷新仍有记录",
+        "category": "INCOMPARABLE",
+        "baseline_status": "PASS",
+        "current_status": null,
+        "reason": "其中一轮未完成、已阻塞、已取消或未验证，或运行模式记录无效。",
+        "reason_code": "RUN_NOT_COMPARABLE",
+        "baseline_evidence": [
+          "save_after_reload.png",
+          "save_after_reload.observation.json"
+        ],
+        "current_evidence": [],
+        "baseline_requirement_id": "REQ-101",
+        "current_requirement_id": null
+      },
+      {
+        "id": "duplicate_guard",
+        "title": "重复提交不创建第二条订单",
+        "category": "INCOMPARABLE",
+        "baseline_status": "PASS",
+        "current_status": null,
+        "reason": "其中一轮未完成、已阻塞、已取消或未验证，或运行模式记录无效。",
+        "reason_code": "RUN_NOT_COMPARABLE",
+        "baseline_evidence": [
+          "duplicate_guard.png",
+          "duplicate_guard.observation.json"
+        ],
+        "current_evidence": [],
+        "baseline_requirement_id": "REQ-106",
+        "current_requirement_id": null
+      },
+      {
+        "id": "search_filter",
+        "title": "按商品名检索",
+        "category": "INCOMPARABLE",
+        "baseline_status": "PASS",
+        "current_status": null,
+        "reason": "其中一轮未完成、已阻塞、已取消或未验证，或运行模式记录无效。",
+        "reason_code": "RUN_NOT_COMPARABLE",
+        "baseline_evidence": [
+          "search_filter.png",
+          "search_filter.observation.json"
+        ],
+        "current_evidence": [],
+        "baseline_requirement_id": "REQ-102",
+        "current_requirement_id": null
+      },
+      {
+        "id": "order_total",
+        "title": "订单金额计算",
+        "category": "INCOMPARABLE",
+        "baseline_status": "PASS",
+        "current_status": null,
+        "reason": "其中一轮未完成、已阻塞、已取消或未验证，或运行模式记录无效。",
+        "reason_code": "RUN_NOT_COMPARABLE",
+        "baseline_evidence": [
+          "order_total.png",
+          "order_total.observation.json"
+        ],
+        "current_evidence": [],
+        "baseline_requirement_id": "REQ-104",
+        "current_requirement_id": null
+      },
+      {
+        "id": "export_csv",
+        "title": "CSV 下载内容",
+        "category": "INCOMPARABLE",
+        "baseline_status": "PASS",
+        "current_status": null,
+        "reason": "其中一轮未完成、已阻塞、已取消或未验证，或运行模式记录无效。",
+        "reason_code": "RUN_NOT_COMPARABLE",
+        "baseline_evidence": [
+          "export_csv.png",
+          "export_csv.observation.json",
+          "actual-export.csv"
+        ],
+        "current_evidence": [],
+        "baseline_requirement_id": "REQ-103",
+        "current_requirement_id": null
+      },
+      {
+        "id": "mobile_layout",
+        "title": "窄屏宽度与导出按钮",
+        "category": "INCOMPARABLE",
+        "baseline_status": "PASS",
+        "current_status": null,
+        "reason": "其中一轮未完成、已阻塞、已取消或未验证，或运行模式记录无效。",
+        "reason_code": "RUN_NOT_COMPARABLE",
+        "baseline_evidence": [
+          "mobile_layout.png",
+          "mobile_layout.observation.json"
+        ],
+        "current_evidence": [],
+        "baseline_requirement_id": "REQ-105",
+        "current_requirement_id": null
+      }
+    ],
+    "metadata": {
+      "baseline_model_mode": "mock",
+      "current_model_mode": "live",
+      "mixed_model_modes": true,
+      "functional_only": true
+    }
+  },
+  "display_and_export_checks": {
+    "markdown_export": "PASS",
+    "self_comparison_rejected": "PASS",
+    "missing_baseline": "PASS"
+  },
+  "controlled_testclient_edges": {
+    "criterion_changed": {
+      "baseline_id": "4e8caa9805d740f7bfbe31e434ac8957",
+      "current_id": "d06588c7eb5649a79dc76b89bb2614e3",
+      "status": "INCOMPARABLE",
+      "counts": {
+        "REGRESSION": 0,
+        "FIXED": 0,
+        "STILL_FAILING": 0,
+        "UNCHANGED_PASS": 0,
+        "INCOMPARABLE": 1
+      },
+      "cases": [
+        {
+          "id": "qa_assertion",
+          "title": "Regression edge fixture",
+          "category": "INCOMPARABLE",
+          "baseline_status": "PASS",
+          "current_status": "FAIL",
+          "reason": "预期验收标准发生变化。",
+          "reason_code": "CRITERION_CHANGED",
+          "baseline_evidence": [
+            "proof.png"
+          ],
+          "current_evidence": [
+            "proof.png"
+          ],
+          "baseline_requirement_id": "REQ-QA-1",
+          "current_requirement_id": "REQ-QA-1"
+        }
+      ],
+      "metadata": {
+        "baseline_model_mode": "mock",
+        "current_model_mode": "mock",
+        "mixed_model_modes": false,
+        "functional_only": true
+      }
+    },
+    "requirement_changed": {
+      "baseline_id": "4e8caa9805d740f7bfbe31e434ac8957",
+      "current_id": "143879a772f8402a82825c2e7275bdab",
+      "status": "INCOMPARABLE",
+      "counts": {
+        "REGRESSION": 0,
+        "FIXED": 0,
+        "STILL_FAILING": 0,
+        "UNCHANGED_PASS": 0,
+        "INCOMPARABLE": 1
+      },
+      "cases": [
+        {
+          "id": "qa_assertion",
+          "title": "Regression edge fixture",
+          "category": "INCOMPARABLE",
+          "baseline_status": "PASS",
+          "current_status": "FAIL",
+          "reason": "用例绑定了不同的需求编号。",
+          "reason_code": "REQUIREMENT_CHANGED",
+          "baseline_evidence": [
+            "proof.png"
+          ],
+          "current_evidence": [
+            "proof.png"
+          ],
+          "baseline_requirement_id": "REQ-QA-1",
+          "current_requirement_id": "REQ-QA-2"
+        }
+      ],
+      "metadata": {
+        "baseline_model_mode": "mock",
+        "current_model_mode": "mock",
+        "mixed_model_modes": false,
+        "functional_only": true
+      }
+    },
+    "missing_screenshot": {
+      "baseline_id": "4e8caa9805d740f7bfbe31e434ac8957",
+      "current_id": "be89e6bcbd194dffa213e4b44c3531f5",
+      "status": "INCOMPARABLE",
+      "counts": {
+        "REGRESSION": 0,
+        "FIXED": 0,
+        "STILL_FAILING": 0,
+        "UNCHANGED_PASS": 0,
+        "INCOMPARABLE": 1
+      },
+      "cases": [
+        {
+          "id": "qa_assertion",
+          "title": "Regression edge fixture",
+          "category": "INCOMPARABLE",
+          "baseline_status": "PASS",
+          "current_status": "PASS",
+          "reason": "其中一轮缺少被证据清单登记并校验的截图。",
+          "reason_code": "SCREENSHOT_UNCONFIRMED",
+          "baseline_evidence": [
+            "proof.png"
+          ],
+          "current_evidence": [],
+          "baseline_requirement_id": "REQ-QA-1",
+          "current_requirement_id": "REQ-QA-1"
+        }
+      ],
+      "metadata": {
+        "baseline_model_mode": "mock",
+        "current_model_mode": "mock",
+        "mixed_model_modes": false,
+        "functional_only": true
+      }
+    }
+  },
+  "scope": "Bundled synthetic fixture comparisons. Controlled edge probes are injected, not browser benchmarks. No external site or live model used."
+}

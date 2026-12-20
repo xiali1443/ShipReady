@@ -5,7 +5,7 @@ if [[ ! -x .venv/bin/python ]]; then
   "${PYTHON:-python3}" -m venv .venv
 fi
 py=.venv/bin/python
-"$py" -m pip install --disable-pip-version-check -r requirements.txt
+"$py" -m pip install --disable-pip-version-check -r requirements.lock
 if [[ -z "${SHIPREADY_CHROMIUM_EXECUTABLE:-}" ]]; then
   "$py" -m playwright install chromium
 fi

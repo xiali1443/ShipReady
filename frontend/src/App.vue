@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import Icon from './Icon.vue'
+import RunComparison from './RunComparison.vue'
 import { api, artifactHref, base } from './api'
 import type { EvidenceEvent, Fixture, Health, ModelMode, Run, VerificationCase } from './api'
 
@@ -8,6 +9,7 @@ const runs = ref<Run[]>([])
 const run = ref<Run | null>(null)
 const runId = ref('')
 const caseId = ref('')
+const comparing = ref(false)
 const artifact = ref('')
 const failedImage = ref('')
 const feedback = ref('')
@@ -93,6 +95,14 @@ function pickCase(value: VerificationCase) {
   caseId.value = value.id
   artifact.value = value.evidence?.find(isImage) ?? value.evidence?.[0] ?? ''
 }
+function displayComparedCase(id: string) {
+  const selected = cases.value.find(c => c.id === id)
+  if (selected) pickCase(selected)
+  else {
+    caseId.value = ''
+    artifact.value = ''
+  }
+}
 function updateRun(snapshot: Run) {
   // A request issued before cancellation may resolve after the terminal snapshot.
   if (run.value?.id === snapshot.id && !isActive(run.value.status) && isActive(snapshot.status)) return
@@ -160,6 +170,7 @@ async function selectRun(id: string, seed?: Run) {
   const token = ++revision
   stopStream()
   runId.value = id
+  comparing.value = false
   run.value = null
   caseId.value = ''
   artifact.value = ''
@@ -285,6 +296,12 @@ onUnmounted(() => { ++revision; stopStream() })
             <div class="stat"><span><Icon name="picture" :size="15"/>证据文件</span><strong>{{ evidenceCount }}</strong></div>
           </div>
 
+          <div v-if="reportReady" class="view-switch" aria-label="运行视图">
+            <button type="button" :aria-pressed="!comparing" @click="comparing = false"><Icon name="file" :size="14"/>运行详情</button>
+            <button type="button" :aria-pressed="comparing" @click="comparing = true"><Icon name="layers" :size="14"/>版本对比</button>
+          </div>
+          <RunComparison v-if="comparing && reportReady" :run="run" :runs="runs" @select-case="displayComparedCase"/>
+          <template v-else>
           <section class="surface evidence-surface" aria-label="原始验收证据">
             <div class="surface-head">
               <div class="surface-title"><Icon name="monitor" :size="17"/> <h2>执行证据</h2></div>
@@ -318,6 +335,7 @@ onUnmounted(() => { ++revision; stopStream() })
             </div>
             <div v-else class="empty-inline">{{ isActive(run.status) ? '正在准备验收项…' : '本次运行没有可展示的验收项。' }}</div>
           </section>
+          </template>
         </template>
 
         <section v-else class="home">

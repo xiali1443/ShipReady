@@ -50,3 +50,8 @@ python -m unittest discover -s tests -p 'test_runner*.py'
 实际、视口）。成功导出时另存实际 CSV；对于空下载，观察文件记录零字节而不是伪造
 文件内容。无可用运行环境为 `BLOCKED`，证据不足为 `UNVERIFIED`，不作为通过结论。
 两个示例的独立预期标签由 `test_runner_fixture.py` 复核；报告只读取实际浏览器返回。
+
+v0.2 将每次观察关联到本次实际加载的 `fixture_revision`。它是 fixture 变体名称及
+内置模板（换行统一为 LF）的 SHA-256 十六进制摘要。同一套模板在 Windows/Linux
+格式差异下仍可比较；模板或变体变化则是不同基线。截图的字节可因浏览器版本与
+渲染环境变化而不同，其摘要用于校验那份证据文件，并不单独决定功能是否通过。

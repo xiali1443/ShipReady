@@ -11,6 +11,7 @@ import os
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from html import escape
 from pathlib import Path
 from typing import Any, Literal
@@ -118,6 +119,112 @@ def _artifact(directory: Path, name: str) -> Path | None:
     except OSError:
         pass
     return None
+
+
+def _matches_manifest(path: Path, size: int, expected: str) -> bool:
+    try:
+        with path.open("rb") as stream:
+            before = os.fstat(stream.fileno())
+            if before.st_size != size:
+                return False
+            digest = hashlib.sha256()
+            remaining = size
+            if path.suffix.lower() == ".png":
+                if size < 67:
+                    return False
+                header = stream.read(24)
+                if (len(header) != 24 or header[:8] != b"\x89PNG\r\n\x1a\n"
+                    or header[12:16] != b"IHDR"
+                    or not 0 < int.from_bytes(header[16:20], "big") <= 16384
+                    or not 0 < int.from_bytes(header[20:24], "big") <= 16384):
+                    return False
+                digest.update(header)
+                remaining -= len(header)
+            while remaining:
+                data = stream.read(min(remaining, 64 * 1024))
+                if not data:
+                    return False
+                remaining -= len(data)
+                digest.update(data)
+            if stream.read(1):
+                return False
+            after = os.fstat(stream.fileno())
+            return (
+                after.st_size == size and before.st_mtime_ns == after.st_mtime_ns
+                and digest.hexdigest() == expected
+            )
+    except OSError:
+        return False
+
+
+def _comparison_snapshot(run: dict[str, Any], artifacts_root: Path) -> dict[str, Any]:
+    """Build a disposable run transcript containing only intact, linked evidence."""
+    checked = deepcopy(run)
+    metadata = checked["metadata"]
+    candidates: dict[str, dict[str, Any] | None] = {}
+    for entry in metadata.get("evidence_manifest", []):
+        if not isinstance(entry, dict) or not isinstance(entry.get("filename"), str):
+            continue
+        name = entry["filename"]
+        # Multiple entries for one filename are not an unambiguous bind.
+        candidates[name] = entry if name not in candidates else None
+    directory = artifacts_root / checked["id"]
+    checked_entries: dict[str, dict[str, Any]] = {}
+    names = list(dict.fromkeys(name for case in checked["cases"] for name in case["evidence"]))
+    budget = MAX_MANIFEST_BYTES
+    if not directory.is_symlink():
+        for name in names:
+            entry = candidates.get(name)
+            if not entry:
+                continue
+            size, digest = entry.get("bytes"), entry.get("sha256")
+            if (type(size) is not int or not 0 < size <= min(budget, MAX_ARTIFACT_BYTES)
+                or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+                continue
+            path = _artifact(directory, name)
+            if path is None:
+                continue
+            budget -= size
+            if _matches_manifest(path, size, digest):
+                checked_entries[name] = entry
+    metadata["evidence_manifest"] = list(checked_entries.values())
+    metadata["comparison_evidence"] = {
+        "verified_files": len(checked_entries), "excluded_files": len(names) - len(checked_entries),
+    }
+    for case in checked["cases"]:
+        case["evidence"] = [name for name in case["evidence"] if name in checked_entries]
+    return checked
+
+
+def _save_fixture_revision(metadata: dict[str, Any], path: Path, packaged: str | None) -> None:
+    revisions: set[str] = set()
+    for entry in metadata.get("evidence_manifest", []):
+        name = entry["filename"]
+        if not name.endswith(".observation.json") or entry["bytes"] > 65536:
+            continue
+        observation = _artifact(path, name)
+        if observation is None:
+            continue
+        try:
+            with observation.open("rb") as stream:
+                body = stream.read(65537)
+            if len(body) != entry["bytes"] or hashlib.sha256(body).hexdigest() != entry["sha256"]:
+                continue
+            record = json.loads(body)
+        except (OSError, ValueError, RecursionError):
+            continue
+        revision = record.get("fixture_revision") if isinstance(record, dict) else None
+        if isinstance(revision, str) and re.fullmatch(r"[0-9a-f]{64}", revision):
+            revisions.add(revision)
+    if len(revisions) == 1:
+        actual = revisions.pop()
+        metadata["fixture_revision"] = actual
+        if packaged is not None and actual != packaged:
+            metadata["fixture_revision_note"] = "Packaged fixture changed before browser load; the browser revision is recorded."
+    elif len(revisions) > 1:
+        metadata["fixture_revision_note"] = "Run has differing browser fixture revision records; no single revision is assigned."
+    elif packaged is not None:
+        metadata["fixture_revision"] = packaged
 
 
 def _normalize(
@@ -380,8 +487,14 @@ def create_app(*, data_dir: Path | None = None, verifier: Verify | None = None) 
                     return
                 path = app.state.artifacts / run_id
                 path.mkdir(exist_ok=False)
+                from .runner import fixture_revision
+                try:
+                    revision = fixture_revision(fixture)
+                except OSError:
+                    revision = None
                 result = await asyncio.wait_for(verify(fixture, model_mode, path, emit), timeout=180)
                 status, cases, metadata = _normalize(result, path, model_mode)
+                _save_fixture_revision(metadata, path, revision)
                 store.finish(run_id, status, cases, f"Run finished: {status}.", metadata)
         except asyncio.CancelledError:
             store.finish(run_id, "CANCELLED", [], "Run cancelled before completion.")
@@ -437,6 +550,37 @@ def create_app(*, data_dir: Path | None = None, verifier: Verify | None = None) 
             # Tasks cancelled while queued may never enter execute().
             task.add_done_callback(lambda _t: request.app.state.tasks.pop(run_id, None))
         return require_run(request, run_id)
+
+    def compare_saved(current_id: str, baseline_id: str, request: Request) -> dict[str, Any]:
+        current = require_run(request, current_id)
+        baseline = require_run(request, baseline_id)
+        if current_id == baseline_id:
+            raise HTTPException(422, "Choose two distinct runs to compare.")
+        if baseline["status"] not in TERMINAL or current["status"] not in TERMINAL:
+            raise HTTPException(409, "Both runs must finish before comparison.")
+        from .comparison import compare_runs
+        artifacts_root = request.app.state.artifacts
+        return compare_runs(
+            _comparison_snapshot(baseline, artifacts_root),
+            _comparison_snapshot(current, artifacts_root),
+        )
+
+    @app.get("/api/runs/{current_id}/compare")
+    def compare_runs_json(
+        current_id: str, request: Request, baseline: str = Query(..., min_length=1, max_length=128),
+    ) -> dict[str, Any]:
+        return compare_saved(current_id, baseline, request)
+
+    @app.get("/api/runs/{current_id}/compare.md")
+    def compare_runs_markdown(
+        current_id: str, request: Request, baseline: str = Query(..., min_length=1, max_length=128),
+    ) -> Response:
+        comparison = compare_saved(current_id, baseline, request)
+        from .comparison_notes import comparison_markdown
+        return Response(
+            comparison_markdown(comparison), media_type="text/markdown",
+            headers={"Content-Disposition": 'attachment; filename="ShipReady-comparison.md"'},
+        )
 
     @app.get("/api/runs/{run_id}/events")
     async def events(

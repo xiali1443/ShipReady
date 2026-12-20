@@ -49,3 +49,29 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   }
   return value as T
 }
+
+export type ComparisonCategory = 'REGRESSION' | 'FIXED' | 'STILL_FAILING' | 'UNCHANGED_PASS' | 'INCOMPARABLE'
+export interface ComparedCase {
+  id: string
+  title: string
+  category: ComparisonCategory
+  baseline_status?: string | null
+  current_status?: string | null
+  reason?: string | null
+  reason_code?: string | null
+  baseline_requirement_id?: string | null
+  current_requirement_id?: string | null
+  baseline_evidence?: string[]
+  current_evidence?: string[]
+}
+export interface RunComparison {
+  baseline_id: string
+  current_id: string
+  status: 'COMPARED' | 'PARTIAL' | 'INCOMPARABLE'
+  counts?: Partial<Record<ComparisonCategory, number>>
+  cases: ComparedCase[]
+  reason?: string | null
+  metadata?: { baseline_model_mode?: ModelMode; current_model_mode?: ModelMode; mixed_model_modes?: boolean; functional_only?: boolean }
+}
+export const comparisonHref = (currentId: string, baselineId: string, format: 'json' | 'md' = 'json') =>
+  base(currentId) + (format === 'md' ? '/compare.md?' : '/compare?') + new URLSearchParams({ baseline: baselineId }).toString()

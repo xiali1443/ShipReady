@@ -71,10 +71,36 @@ def exercise(base: str) -> None:
         report = page.request.get(f"{base}/api/runs/{good}/report.json").json()
         assert report["status"] == "PASS", report
         assert report["cases"] and all(case["status"] == "PASS" for case in report["cases"])
+        page.get_by_role("button", name="版本对比").click()
+        expect(page.get_by_label("选择基准运行")).to_have_value(faulty)
+        page.get_by_role("button", name="开始比较").click()
+        expect(page.locator(".comparison-overall")).to_have_text("已比较")
+        expect(page.get_by_role("button", name=re.compile("^已修复")).locator("strong")).to_have_text("6")
+        expect(page.get_by_role("button", name=re.compile("^仍通过")).locator("strong")).to_have_text("1")
+        page.wait_for_function("Array.from(document.querySelectorAll('.compare-lanes img')).filter(x => x.naturalWidth > 0).length === 2")
+        page.get_by_role("button", name=re.compile("^已修复")).click()
+        expect(page.locator(".compare-row")).to_have_count(6)
+        page.get_by_role("button", name="显示全部").click()
+        expect(page.locator(".compare-row")).to_have_count(7)
+        with page.expect_download() as comparison_download:
+            page.get_by_role("link", name="比较报告").click()
+        comparison_text = Path(comparison_download.value.path()).read_text(encoding="utf-8")
+        assert faulty in comparison_text and good in comparison_text
         page.set_viewport_size({"width": 390, "height": 844})
         assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
-        page.locator(".run-card").filter(has_text="缺陷样例").click()
-        expect(page.get_by_role("heading", name="缺陷样例")).to_be_visible()
+        page.set_viewport_size({"width": 1440, "height": 960})
+        newest = start_run(page, "缺陷样例")
+        assert newest != faulty
+        expect(page.get_by_role("link", name="HTML 报告")).to_be_visible(timeout=90_000)
+        page.get_by_role("button", name="版本对比").click()
+        page.get_by_label("选择基准运行").select_option(good)
+        page.get_by_role("button", name="开始比较").click()
+        expect(page.get_by_role("button", name=re.compile("^回归")).locator("strong")).to_have_text("6")
+        expect(page.locator(".compare-focus").get_by_text("同一验收标准下，基线通过，当前失败。")).to_be_visible()
+        expect(page.get_by_role("link", name="打开基准运行原始截图")).to_have_attribute("href",re.compile(good))
+        expect(page.get_by_role("link", name="打开当前运行原始截图")).to_have_attribute("href",re.compile(newest))
+        page.get_by_role("button", name="运行详情").click()
+        expect(page.get_by_role("region", name="原始验收证据")).to_be_visible()
         assert not errors, errors
         browser.close()
 

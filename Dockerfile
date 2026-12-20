@@ -8,8 +8,8 @@ RUN npm run build
 FROM python:3.12-bookworm
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers SHIPREADY_DATA_DIR=/app/var/shipready
 WORKDIR /app
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt \
+COPY requirements.lock ./
+RUN pip install --no-cache-dir -r requirements.lock \
     && python -m playwright install --with-deps chromium \
     && useradd --create-home --uid 10001 shipready \
     && mkdir -p /app/var/shipready \

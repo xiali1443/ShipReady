@@ -1,4 +1,4 @@
-# ShipReady · HTTP API (v0.1)
+# ShipReady · HTTP API
 
 Default: `http://127.0.0.1:7860`. Interactive OpenAPI: `/docs`; spec:
 `/openapi.json`. Browser submissions from a non-loopback origin are rejected.
@@ -11,6 +11,8 @@ Run locally, not as a public multi-tenant service.
 | GET | `/api/runs?limit=100&offset=0` | Plain array of runs, newest first. |
 | GET | `/api/runs/{id}` | Persisted run record including cases and events. |
 | DELETE | `/api/runs/{id}` | Cancels an active run. Returns the cancelled record. 409 for a completed run other than CANCELLED. Does not delete history. |
+| GET | `/api/runs/{current_id}/compare?baseline={baseline_id}` | Compare two distinct saved, terminal runs. Direction is baseline → current; unknown run 404, active 409, same ID 422. |
+| GET | `/api/runs/{current_id}/compare.md?baseline={baseline_id}` | Download the same comparison as Markdown. |
 | GET | `/api/runs/{id}/events` | SSE replay of stored events followed by live events until the run is terminal. Supports `Last-Event-ID` or `?after=`. |
 | GET | `/api/runs/{id}/report.json` | The same run snapshot as the detail endpoint. |
 | GET | `/api/runs/{id}/report.html` | Human-readable case table, evidence links and expandable event log. Escaped text; no client-side code. |
@@ -50,3 +52,20 @@ data: {"type":"run.started","message":"Fixture verification started.","status":"
 After a terminal event, clients should close their EventSource to avoid its
 default reconnection behavior. The server also closes the stream. For a
 non-streaming implementation, poll the detail endpoint until terminal.
+
+
+## Run comparisons (v0.2)
+
+Comparison uses saved functional results, not another browser or model run.
+It does not update either saved report. Before comparing a case, ShipReady
+rechecks case-linked evidence against the run's stored byte length and
+SHA-256 manifest. Missing or altered evidence is excluded, not counted as a
+new regression. A comparable verdict needs intact screenshot evidence and
+matching requirement identities/check criteria. Legacy runs without a
+fixture revision can still compare on their observable evidence and criteria.
+
+New runs record the packaged fixture's revision hash at execution under
+`metadata.fixture_revision`. A fixture revision difference is traceable but
+does not by itself make stable requirements incomparable: comparing two
+software revisions is precisely the intended workflow. A revision hash is not
+a signature or proof of the test's functional correctness.

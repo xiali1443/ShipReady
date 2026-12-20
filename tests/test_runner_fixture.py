@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from shipready.runner import run_fixture
+from shipready.runner import fixture_revision, run_fixture
 
 
 EXPECTED = {
@@ -21,6 +21,21 @@ EXPECTED = {
 
 
 class FixtureRunnerTests(unittest.IsolatedAsyncioTestCase):
+    def test_fixture_revision_is_variant_scoped_and_newline_stable(self):
+        good = fixture_revision("good")
+        self.assertRegex(good, r"^[a-f0-9]{64}$")
+        self.assertEqual(good, fixture_revision("good"))
+        self.assertNotEqual(good, fixture_revision("faulty"))
+        with tempfile.TemporaryDirectory() as parent:
+            template = Path(parent) / "fixture.html"
+            with patch("shipready.runner._FIXTURE_HTML", template):
+                template.write_bytes(b"<p>Hello</p>\n")
+                lf = fixture_revision("good")
+                template.write_bytes(b"<p>Hello</p>\r\n")
+                self.assertEqual(lf, fixture_revision("good"))
+                template.write_bytes(b"<p>Changed</p>\n")
+                self.assertNotEqual(lf, fixture_revision("good"))
+
     async def test_only_bundled_fixture_names_are_supported(self):
         with tempfile.TemporaryDirectory() as parent:
             for raw in ("unknown", "OTHER", "https://example.invalid/", "", None):
@@ -28,6 +43,8 @@ class FixtureRunnerTests(unittest.IsolatedAsyncioTestCase):
                     location = Path(parent) / "not-created"
                     with self.assertRaisesRegex(ValueError, "good.*faulty"):
                         await run_fixture(raw, location)
+                    with self.assertRaisesRegex(ValueError, "good.*faulty"):
+                        fixture_revision(raw)
                     self.assertFalse(location.exists())
 
     async def test_missing_browser_explicitly_blocks_not_passes(self):
@@ -60,6 +77,7 @@ class FixtureRunnerTests(unittest.IsolatedAsyncioTestCase):
                         self.assertTrue(screenshot.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
                         observation = json.loads((evidence / f"{case['id']}.observation.json").read_text("utf-8"))
                         self.assertEqual(observation["fixture"], fixture)
+                        self.assertEqual(observation["fixture_revision"], fixture_revision(fixture))
                         self.assertEqual(observation["case_id"], case["id"])
                         self.assertTrue(observation["observed"])
                         self.assertEqual(observation["actual"], case["actual"])
