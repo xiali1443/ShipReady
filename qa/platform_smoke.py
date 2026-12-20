@@ -52,6 +52,29 @@ ENV_ALLOW = {
     'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE', 'NODE_EXTRA_CA_CERTS', 'PIP_CERT', 'PLAYWRIGHT_BROWSERS_PATH',
     'SHIPREADY_CHROMIUM_EXECUTABLE', 'PIP_CACHE_DIR', 'NPM_CONFIG_CACHE',
 }
+DOCKER_SANDBOX_PROBE = """\
+import asyncio
+import sys
+from playwright.async_api import async_playwright
+from shipready.project_runner import _open_sandboxed_browser
+
+async def probe():
+    async with asyncio.timeout(24):
+        async with async_playwright() as playwright:
+            browser = await _open_sandboxed_browser(playwright)
+            try:
+                print(f"Sandboxed Chromium launched: {browser.version}", flush=True)
+            finally:
+                await browser.close()
+
+try:
+    asyncio.run(probe())
+except Exception as exc:
+    print(f"ShipReady sandbox probe FAILED: {type(exc).__name__}", file=sys.stderr, flush=True)
+    raise
+else:
+    print("ShipReady sandbox probe PASSED", flush=True)
+"""
 
 
 def stage_source(destination: Path, *, git_archive: bool) -> str | None:
@@ -304,6 +327,28 @@ def capture_fixture_trace(client: Client, launcher: Launcher) -> None:
         return
 
 
+def capture_docker_sandbox_trace(launcher: Launcher) -> None:
+    """Before removing the failed container, retry the same launch, without a site or fixture."""
+    if launcher.mode != 'docker' or not launcher.compose_started:
+        return
+    log = 'docker-sandbox-probe'
+    try:
+        completed = launcher.compose_command(
+            ['exec', '-T', '-e', 'DEBUG=pw:browser', 'shipready', 'python', '-c', DOCKER_SANDBOX_PROBE],
+            log, 36, check=False,
+        )
+        status = f'Docker sandbox diagnostic command exit status: {completed.returncode}'
+    except subprocess.TimeoutExpired:
+        status = 'Docker sandbox diagnostic command timed out without an exit status'
+    except (OSError, subprocess.SubprocessError) as exc:
+        status = f'Docker sandbox diagnostic command could not run: {type(exc).__name__}'
+    try:
+        with (launcher.log_dir / (log + '.log')).open('a', encoding='utf-8') as stream:
+            stream.write(f'\n{status}\n')
+    except OSError:
+        print(status, file=sys.stderr)
+
+
 def qualify(mode: str, base: Path, logs: Path, version: str, timeout: float, *, git_archive: bool) -> dict:
     source = base / 'ShipReady 验收 Sample'
     revision = stage_source(source, git_archive=git_archive)
@@ -344,6 +389,7 @@ def qualify(mode: str, base: Path, logs: Path, version: str, timeout: float, *, 
                 **result, 'restart': {'preserved_reports_with_evidence': len(hashes), 'exact_historical_rerun': repeat,
                                       'native_bootstrap_reused_cache': mode != 'docker'}}
     except Exception:
+        capture_docker_sandbox_trace(launcher)
         if launcher.proc is not None or launcher.compose_started:
             capture_fixture_trace(client, launcher)
         raise
