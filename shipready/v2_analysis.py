@@ -22,6 +22,11 @@ from .v2_common import connect, data_dir, error, new_id, utc_now
 router = APIRouter()
 _ACTIVE = ("queued", "running")
 _MAX_ACTIVE = 8
+# Bump only the affected task identities; old stored advice remains history,
+# but never satisfies a new safe analysis request via the cache.
+_ADVISORY_SAFETY_REVISION = "D2"
+_UNVERIFIED_FACTS = "源码与运行版本未核验：仅记录已核验的程序实测事实，不生成代码级根因或源码假设，未调用模型。"
+_UNVERIFIED_PATCH = "源码与运行版本未核验：禁止代码级修改建议和补丁，未调用模型。"
 _ALLOWED_FIELDS = [
     "已选需求原文小段（脱敏）", "已确认需求规则、少量独立数值预期输入（排除敏感字段及文本值）和显式测试目标",
     "已证实失败的预期/实际、步骤与证据标识（不含原图和原始响应）",
@@ -311,14 +316,17 @@ def _confirmed_rule(case: dict) -> list[dict]:
 
 
 def _numeric_witnesses(confirmed_rules: list[dict], observations: list[dict]) -> list[dict]:
-    """Bounded, deterministic arithmetic comparisons of approved oracle data.
+    """Exact arithmetic correspondences, grouped by the observed assertion.
 
-    Matching values are mathematical correspondences, not proof of which
-    expression the program executed. No source code is evaluated.
+    Duplicate rule inputs must not manufacture ambiguity. More than one
+    distinct matching expression for the same observation is ambiguous;
+    independent assertions cannot make one another ambiguous.
     """
     from decimal import Decimal
     from itertools import combinations
-    result = []
+    from math import isfinite
+    groups: dict[tuple, list[dict]] = {}
+    seen: dict[tuple, set[tuple]] = {}
     for rule in confirmed_rules:
         rows = rule.get("independent_numeric_inputs", [])
         if not rows:
@@ -327,27 +335,93 @@ def _numeric_witnesses(confirmed_rules: list[dict], observations: list[dict]) ->
         if not fields:
             continue
         sums = {k: sum((Decimal(str(row[k])) for row in rows), Decimal(0)) for k in fields}
-        products = {(i,j): sum((Decimal(str(row[i])) * Decimal(str(row[j])) for row in rows), Decimal(0))
-                    for i,j in combinations(fields,2)}
+        products = {(i, j): sum((Decimal(str(row[i])) * Decimal(str(row[j])) for row in rows), Decimal(0))
+                    for i, j in combinations(fields, 2)}
         for obs in observations:
             actual, expected = obs.get("actual"), obs.get("expected")
-            if type(actual) not in (int,float) or type(expected) not in (int,float) or actual==expected:
+            if (type(actual) not in (int, float) or type(expected) not in (int, float)
+                    or (type(actual) is float and not isfinite(actual))
+                    or (type(expected) is float and not isfinite(expected)) or actual == expected):
                 continue
-            for field,total in sums.items():
+            evidence = list(dict.fromkeys(obs.get("evidence_ids", [])))
+            if not evidence:
+                continue
+            # Include the assertion/step and exact observed values plus its
+            # evidence identity. Repeated input rows for this same observation
+            # merge, but separate assertions/observations do not.
+            group = (obs.get("assertion_id"), obs.get("step_id"), obs.get("kind"),
+                     Decimal(str(actual)), Decimal(str(expected)), tuple(sorted(evidence)))
+            matches = groups.setdefault(group, [])
+            combinations_seen = seen.setdefault(group, set())
+            for field, total in sums.items():
                 if total != Decimal(str(actual)):
                     continue
-                for pair,product in products.items():
-                    if field not in pair or product != Decimal(str(expected)):
+                for pair, product in products.items():
+                    combination = (field, pair)
+                    if field not in pair or product != Decimal(str(expected)) or combination in combinations_seen:
                         continue
-                    result.append({"observed_expression":f"sum({field})", "observed_value":actual,
-                        "expected_expression":f"sum({pair[0]} * {pair[1]})", "expected_value":expected,
-                        "evidence_ids":obs["evidence_ids"], "basis":"approved_numeric_inputs_exact_match_not_root_cause"})
-    # Multiple supported arithmetic relationships remain ambiguous. Never
-    # promote an arbitrary first match into a uniquely determined cause.
-    if len(result) > 1:
-        for row in result:
-            row["ambiguous"] = True
+                    combinations_seen.add(combination)
+                    matches.append({"observed_expression": f"sum({field})", "observed_value": actual,
+                        "expected_expression": f"sum({pair[0]} * {pair[1]})", "expected_value": expected,
+                        "evidence_ids": evidence, "basis": "approved_numeric_inputs_exact_match_not_root_cause"})
+    result = []
+    for matches in groups.values():
+        if len(matches) > 1:
+            for row in matches:
+                row["ambiguous"] = True
+        result.extend(matches)
     return result[:2]
+
+
+def _program_facts(data: dict) -> list[dict]:
+    """Display measured facts only from the server-verified observation set.
+
+    The model never supplies this text. Keep the unchanged public Fact shape,
+    bounded display values, and the exact allowed evidence IDs.
+    """
+    allowed = {r["id"] for r in data.get("evidence", []) if isinstance(r.get("id"), str)}
+    facts = []
+
+    def shown(value) -> str:
+        text = la.canonical(la.limited_value(value))
+        return text if len(text) <= 95 else text[:87] + "…（节选）"
+
+    for obs in data.get("observations", [])[:8]:
+        if obs.get("status") != "FAIL":
+            continue
+        ids = list(dict.fromkeys(e for e in obs.get("evidence_ids", []) if e in allowed))[:20]
+        if not ids:
+            continue
+        label = la.redacted(str(obs.get("assertion_id") or obs.get("step_id") or obs.get("kind") or "失败断言"), 60)
+        text = f"程序核验失败观察（{label}）：预期={shown(obs.get('expected'))}；实际={shown(obs.get('actual'))}"
+        # Always recompute the signed difference from the two verified
+        # values, even if an older observation has no stored difference.
+        # Boolean/text/complex or non-finite values are not measurements of
+        # the same numeric quantity; never coerce them into a numeric delta.
+        actual, expected = obs.get("actual"), obs.get("expected")
+        from math import isfinite
+        if (type(actual) in (int, float) and type(expected) in (int, float)
+                and (type(actual) is int or isfinite(actual))
+                and (type(expected) is int or isfinite(expected))):
+            if type(actual) is int and type(expected) is int:
+                delta_text = str(actual - expected)
+            else:
+                # Use the exact decimal spellings of the JSON numbers,
+                # not binary float subtraction; expand the Decimal context
+                # to retain the full precision across disparate magnitudes.
+                from decimal import Decimal, localcontext
+                a, e = Decimal(str(actual)), Decimal(str(expected))
+                with localcontext() as ctx:
+                    ctx.prec = (max(len(a.as_tuple().digits), len(e.as_tuple().digits))
+                                + abs(a.as_tuple().exponent - e.as_tuple().exponent) + 2)
+                    delta = a - e
+                delta_text = str(delta) if delta else "0"
+            if len(delta_text) > 95:
+                delta_text = delta_text[:87] + "…（节选）"
+            unit = {"money_cents": "分", "row_count": "条"}.get(obs.get("kind"), "与原值同单位")
+            text += f"；差额（实际-预期）={delta_text}（{unit}）"
+        facts.append({"text": text, "evidence_ids": ids})
+    return facts
 
 
 def _get_failure(req: AnalysisRequest, omissions: list[str]) -> tuple[dict, str, list[dict], list[dict]]:
@@ -377,7 +451,7 @@ def _get_failure(req: AnalysisRequest, omissions: list[str]) -> tuple[dict, str,
         valid = []
         for eid in obs.get("evidence_ids", []):
             row = evidence_rows.get(eid)
-            if not row or row.get("case_id") != case_id:
+            if not row or row.get("case_id") != case_id or row.get("assertion_id") != obs.get("assertion_id"):
                 continue
             try:
                 path = verified_evidence_path(req.run_id, eid)
@@ -520,7 +594,19 @@ def _build(req: AnalysisRequest) -> tuple[dict, str | None, list[str], dict]:
         if run.get("project_id") != req.project_id or run.get("revision") != req.revision:
             error(404, "RUN_NOT_IN_REVISION", "运行不属于所选项目快照。")
         impact = get_impact(req.run_id)
-        case_rows = _case_rows(req.project_id, impact.get("recommended_case_versions", {}))
+        original_versions = impact.get("recommended_case_versions", {})
+        original_features = impact.get("affected_features", [])
+        original_unknowns = impact.get("unknowns", [])
+        case_rows = _case_rows(req.project_id, original_versions)
+        # These are server-side policy flags, intentionally NOT model fields.
+        # Preserve upstream uncertainty and local pre-budget relation loss.
+        relation_truncated = (len(original_versions) > len(case_rows)
+                              or len(original_features) > 8 or len(original_unknowns) > 8
+                              or any(value is True for key, value in impact.items()
+                                     if key == "truncated" or key.endswith("_truncated")))
+        identity["t5_safety"] = {"original_expand": bool(impact.get("expand_regression")),
+                                  "original_unknowns": bool(original_unknowns),
+                                  "relations_truncated": bool(relation_truncated)}
         identity["related_rules"] = [(c["case_id"], c["case_version"], c["rule_digest"]) for c in case_rows]
         valid_cases = {c["case_id"] for c in case_rows}
         paths = {e["edge_id"]: {"path_id": e["edge_id"], "relation": e.get("relation"),
@@ -528,12 +614,18 @@ def _build(req: AnalysisRequest) -> tuple[dict, str | None, list[str], dict]:
                     "to_symbol": la.redacted(e.get("to_symbol", ""), 80)}
                  for e in impact.get("edges", []) if e.get("edge_id") and e.get("basis") in ("runtime_trace", "static")}
         features = []
-        for f in impact.get("affected_features", [])[:8]:
-            valid_paths = [p for p in f.get("path_ids", []) if p in paths]
+        for f in original_features[:8]:
+            original_paths = f.get("path_ids", [])
+            original_case_ids = set(f.get("case_ids", []))
+            valid_paths = [p for p in original_paths if p in paths]
             if not valid_paths:
+                identity["t5_safety"]["relations_truncated"] = True
                 continue
+            kept_cases = original_case_ids & valid_cases
+            if len(valid_paths) < len(original_paths) or kept_cases != original_case_ids:
+                identity["t5_safety"]["relations_truncated"] = True
             features.append({"feature_id": f["feature_id"], "name": la.redacted(f.get("name", ""), 100),
-                "path_ids": valid_paths, "case_ids": sorted(set(f.get("case_ids", [])) & valid_cases),
+                "path_ids": valid_paths, "case_ids": sorted(kept_cases),
                 "relationship": f.get("relationship", ""), "basis": f.get("basis", "")})
         keep = {p for f in features for p in f["path_ids"]}
         payload = {"source_binding": impact.get("source_binding", "unverified"),
@@ -622,33 +714,66 @@ def _budget(task: str, data: dict, omissions: list[str]) -> None:
 
 def _prepare(req: AnalysisRequest):
     data, case_id, omissions, identity = _build(req)
-    _budget(req.task, data, omissions)
+    policy: dict = {"mode": "model"}
+    if req.task in ("T3", "T4", "T5"):
+        identity["advisory_safety_revision"] = _ADVISORY_SAFETY_REVISION
+    if req.task == "T3":
+        policy["facts"] = _program_facts(data)
+    if req.task in ("T3", "T4") and data.get("source_binding") != "verified":
+        policy["mode"] = "program_facts" if req.task == "T3" else "program_blocked"
+        omissions.append(_UNVERIFIED_FACTS if req.task == "T3" else _UNVERIFIED_PATCH)
+    if req.task == "T5":
+        policy.update(identity["t5_safety"])
+        before_budget = la.digest(data)
+    # A deterministic, no-model outcome is independent of model budget/config.
+    if policy["mode"] == "model":
+        _budget(req.task, data, omissions)
+    if req.task == "T5" and before_budget != la.digest(data):
+        policy["relations_truncated"] = True
+    if req.task in ("T3", "T4", "T5"):
+        identity["safety_policy"] = policy
     omissions = list(dict.fromkeys(omissions))
     input_digest = la.digest({"identity": identity, "input": data, "prompt": la.prompt(req.task)})
-    try:
-        settings = la.LocalSettings.configured()
-    except GatewayError:
-        settings = None
-    fitted = la.fits(req.task, data)
-    return data, case_id, omissions, input_digest, settings, fitted
+    settings = None
+    if policy["mode"] == "model":
+        try:
+            settings = la.LocalSettings.configured()
+        except GatewayError:
+            pass
+    fitted = policy["mode"] != "model" or la.fits(req.task, data)
+    return data, case_id, omissions, input_digest, settings, fitted, policy
 
 
 @router.post("/analysis/preview")
 def preview(req: AnalysisRequest):
-    data, case_id, omissions, input_digest, settings, fitted = _prepare(req)
+    data, case_id, omissions, input_digest, settings, fitted, policy = _prepare(req)
     allowed = _authorized(req.project_id)
-    status = ("blocked" if not fitted or settings is None else
-              "ready" if allowed else "authorization_required")
-    model_input, aliases = la.compact_payload(req.task, data)
+    mode = policy["mode"]
+    if mode == "program_blocked":
+        status = "blocked"
+    elif mode == "program_facts":
+        status = "ready" if allowed else "authorization_required"
+    else:
+        status = ("blocked" if not fitted or settings is None else
+                  "ready" if allowed else "authorization_required")
+    model_input, aliases = la.compact_payload(req.task, data) if mode == "model" else ({}, {})
+    limitations = ([] if fitted else ["必要资料超出本地上下文预算。"])
+    if mode == "program_facts":
+        limitations.append(_UNVERIFIED_FACTS)
+    elif mode == "program_blocked":
+        limitations.append(_UNVERIFIED_PATCH)
+    elif settings is None:
+        limitations.append("本地模型未启用或配置不符合回环千问要求。")
     return {"project_id": req.project_id, "revision": req.revision, "task": req.task,
             "run_id": req.run_id, "case_id": case_id, "authorized": allowed, "status": status,
-            "input": data, "model_input": model_input, "reference_aliases": aliases, "input_bytes": la.input_size(req.task, data), "preview_digest": input_digest,
-            "omissions": omissions, "model": la.MODEL, "local_only": True,
-            "limitations": ([] if fitted else ["必要资料超出本地上下文预算。"]) +
-                           ([] if settings else ["本地模型未启用或配置不符合回环千问要求。"])}
+            "input": data, "model_input": model_input, "reference_aliases": aliases,
+            "input_bytes": la.input_size(req.task, data) if mode == "model" else 0,
+            "preview_digest": input_digest, "omissions": omissions, "model": la.MODEL,
+            "local_only": True, "limitations": limitations}
 
 
-def _postvalidate(task: str, data: dict, output: dict, project_id: str) -> dict:
+def _postvalidate(task: str, data: dict, output: dict, project_id: str, policy: dict | None = None) -> dict:
+    policy = policy or {}
     if task == "T1":
         for rule in output["rules"]:
             rule["rule_id"] = new_id("rule")
@@ -686,14 +811,26 @@ def _postvalidate(task: str, data: dict, output: dict, project_id: str) -> dict:
             except HTTPException:
                 raise GatewayError("AI 草稿未通过正式用例结构校验") from None
         output["drafts"] = drafts
-    elif task == "T5" and data.get("unknowns"):
-        # An existing engine-detected unknown is never turned into certainty
-        # by an advisory model.
-        output["expand_regression"] = True
+    elif task == "T3":
+        # request_local has already strictly validated the original model
+        # response and all its references. Its hypotheses stay unchanged,
+        # but no freeform model claim is displayed as a measured fact.
+        output["facts"] = policy.get("facts", _program_facts(data))
+        output["limitations"] = list(dict.fromkeys(output["limitations"] + [
+            "程序事实仅来自已核验的失败观察；模型文本事实未采纳，模型假设仍待实际验证。"]))
+    elif task == "T5":
+        force_expand = bool(policy.get("original_expand") or policy.get("original_unknowns")
+                            or policy.get("relations_truncated") or data.get("unknowns"))
+        if force_expand:
+            # This is a deterministic conservative program decision, not an
+            # additional model impact/relation or inferred failure.
+            output["expand_regression"] = True
+            output["limitations"] = list(dict.fromkeys(output["limitations"] + [
+                "程序限制：原影响范围存在未知、扩大回归标记或关联裁剪，必须扩大回归。"]))
     return output
 
 
-async def _execute(job_id: str, req: AnalysisRequest, data: dict, settings: la.LocalSettings, queued_at: float):
+async def _execute(job_id: str, req: AnalysisRequest, data: dict, settings: la.LocalSettings, queued_at: float, policy: dict):
     started = None
     try:
         async with model_call_lock():
@@ -704,7 +841,7 @@ async def _execute(job_id: str, req: AnalysisRequest, data: dict, settings: la.L
             if current_settings.cache_fields() != settings.cache_fields():
                 raise GatewayError("本地模型配置在排队期间变化，请重新预览。")
             if req.task in {"T3", "T4", "T5"}:
-                _, _, _, current_digest, _, fitted = _prepare(req)
+                _, _, _, current_digest, _, fitted, _ = _prepare(req)
                 if not fitted or current_digest != get_analysis(job_id)["input_digest"]:
                     raise GatewayError("已保存的证据或分析输入发生变化，请重新预览。")
             started = time.monotonic()
@@ -715,9 +852,9 @@ async def _execute(job_id: str, req: AnalysisRequest, data: dict, settings: la.L
             def parsing():
                 _job_update(job_id, {"phase": "parsing"}, ("running",))
             result = await la.request_local(settings, req.task, data, on_parsing=parsing)
-            output = _postvalidate(req.task, data, result.output, req.project_id)
+            output = _postvalidate(req.task, data, result.output, req.project_id, policy)
             if req.task in {"T3", "T4", "T5"}:
-                _, _, _, current_digest, _, fitted = _prepare(req)
+                _, _, _, current_digest, _, fitted, _ = _prepare(req)
                 if not fitted or current_digest != get_analysis(job_id)["input_digest"]:
                     raise GatewayError("推理期间证据或分析输入发生变化，本次建议不保存。")
             if not _authorized(req.project_id):
@@ -744,7 +881,8 @@ async def submit(req: AnalysisRequest):
     _project(req.project_id, req.revision)
     if not _authorized(req.project_id):
         error(403, "ANALYSIS_NOT_AUTHORIZED", "该项目尚未授权本地 AI 分析；未发送任何模型请求。")
-    data, case_id, omissions, input_digest, settings, fitted = _prepare(req)
+    data, case_id, omissions, input_digest, settings, fitted, policy = _prepare(req)
+    mode = policy["mode"]
     if req.preview_digest and req.preview_digest != input_digest:
         error(409, "PREVIEW_CHANGED", "分析输入在预览后变化，请重新预览。")
     key = la.digest({"input": input_digest, "settings": settings.cache_fields() if settings else None})
@@ -753,12 +891,19 @@ async def submit(req: AnalysisRequest):
     limitations = list(omissions)
     initial = "queued"
     cached_output = None
+    program_output = None
     with _db() as db:
         db.execute("BEGIN IMMEDIATE")
         auth = db.execute("SELECT authorized FROM v2_analysis_auth WHERE project_id=?", (req.project_id,)).fetchone()
         if not auth or not auth["authorized"]:
             error(403, "ANALYSIS_NOT_AUTHORIZED", "授权已撤销；未发送模型请求。")
-        if not fitted or settings is None:
+        if mode == "program_facts":
+            initial = "complete"
+            program_output = la.canonical({"facts": policy["facts"], "hypotheses": [],
+                                           "limitations": [_UNVERIFIED_FACTS]})
+        elif mode == "program_blocked":
+            initial = "blocked"
+        elif not fitted or settings is None:
             initial = "blocked"
             if not fitted:
                 limitations.append("必要资料超出 4096 本地上下文预算，未发送模型请求。")
@@ -778,11 +923,13 @@ async def submit(req: AnalysisRequest):
              cache_key,input_digest,model,cached,input_bytes,output_json,limitations_json)
              VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (job_id, req.project_id, req.revision, req.run_id, case_id, req.task, initial, initial, created_at,
-             None if initial == "queued" else created_at, key, input_digest, la.MODEL,
-             int(cached_output is not None), la.input_size(req.task, data), cached_output, la.canonical(limitations)))
+             None if initial == "queued" else created_at, key, input_digest,
+             la.MODEL if mode == "model" else None,
+             int(cached_output is not None), la.input_size(req.task, data) if mode == "model" else 0,
+             program_output if program_output is not None else cached_output, la.canonical(limitations)))
     if initial == "queued":
         key_ = (str(data_dir()), job_id)
-        task = asyncio.create_task(_execute(job_id, req, data, settings, time.monotonic()))
+        task = asyncio.create_task(_execute(job_id, req, data, settings, time.monotonic(), policy))
         _TASKS[key_] = task
         def done(finished):
             _TASKS.pop(key_, None)
