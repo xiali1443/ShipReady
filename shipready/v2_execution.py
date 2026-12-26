@@ -19,6 +19,8 @@ from typing import Any
 
 from .project_runner import _open_sandboxed_browser, _PERMISSIONS
 from .v2_common import new_id
+from .runtime_trace import TraceRun
+from .backend_trace_ingest import REQUEST_HEADER, RESPONSE_HEADER
 from .v2_projects import read_static_asset, snapshot_root, validate_service_url
 
 _ORIGIN = "https://registered.shipready.invalid"
@@ -60,16 +62,19 @@ def safe_text(value: Any) -> str:
 def _record(directory: Path, case_id: str, assertion_id: str, kind: str, content: bytes) -> dict:
     if not content or len(content) > _MAX_EVIDENCE:
         raise Issue("证据为空或超过采集预算。")
-    evidence_id = new_id("ev")
+    trace_artifact=kind=="runtime_trace"
+    evidence_id = new_id("tev" if trace_artifact else "ev")
     filename = evidence_id + (".png" if kind == "screenshot" else ".json")
     if directory.is_symlink() or not directory.is_dir():
         raise Issue("证据目录不可用。", "BLOCKED")
     total, count = 0, 0
     for existing in directory.iterdir():
-        if existing.is_file() and not existing.is_symlink():
+        if existing.is_file() and not existing.is_symlink() and existing.name.startswith("tev_")==trace_artifact:
             total += existing.stat().st_size
             count += 1
-    if total+len(content) > 128*1024*1024 or count>=1000:
+    # Independent optional trace budget: collecting trace must not fill the
+    # pre-existing functional screenshot/observation quota.
+    if total+len(content) > (5*1024*1024 if trace_artifact else 128*1024*1024) or count >= (32 if trace_artifact else 1000):
         raise Issue("本轮证据存储已达到上限。")
     file = directory / filename
     with file.open("xb") as f:
@@ -83,7 +88,7 @@ def _origin(url: str) -> str:
     return p.scheme + "://" + p.netloc
 
 async def _service_request(revision: dict, url: str, method: str, body: bytes | None,
-                           headers: dict[str, str] | None = None) -> dict:
+                           headers: dict[str, str] | None = None, *, trace=None, request_meta=None) -> dict:
     """Do not trust redirects, proxy environment, browser credentials or response headers."""
     import httpx
     url = validate_service_url(revision, url, method)
@@ -93,11 +98,19 @@ async def _service_request(revision: dict, url: str, method: str, body: bytes | 
     for key, value in (headers or {}).items():
         if key.lower() in {"content-type", "accept"} and len(value) <= 300:
             allowed[key.lower()] = value
+    # This value is never read from caller/browser-provided headers. It is
+    # a platform random request correlation, not a credential.
+    if trace:trace.request_event(request_meta,"upstream_start",summary="Authorized loopback forwarding began.")
+    backend_id=trace.begin_backend(request_meta,revision,url) if trace else None
+    if backend_id:allowed[REQUEST_HEADER.lower()]=backend_id
     try:
         async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=5.0) as client:
             async with client.stream(method, url, content=body, headers=allowed) as response:
                 # Redirects are deliberately not followed even when same origin.
                 if 300 <= response.status_code < 400:
+                    if trace:
+                        trace.request_event(request_meta,"redirect_blocked",response.status_code,summary="Loopback redirect refused; Location withheld.")
+                        if backend_id:trace.backend_missing(request_meta,"redirect_blocked")
                     raise Issue("登记服务返回重定向；本轮不会自动跟随。", "BLOCKED")
                 if response.headers.get("content-encoding", "identity").lower() != "identity":
                     raise Issue("登记服务返回未允许的压缩编码。", "UNVERIFIED")
@@ -106,11 +119,28 @@ async def _service_request(revision: dict, url: str, method: str, body: bytes | 
                     if len(payload)+len(chunk) > _MAX_RESPONSE:
                         raise Issue("登记服务响应超过采集预算。", "UNVERIFIED")
                     payload.extend(chunk)
-                return {"status_code": response.status_code, "body": bytes(payload),
+                result={"status_code": response.status_code, "body": bytes(payload),
                         "content_type": response.headers.get("content-type", "application/octet-stream")[:200]}
+                if trace:
+                    fields=trace.response_fields(result["body"],result["content_type"],request_meta)
+                    trace.request_event(request_meta,"upstream_response",response.status_code,
+                        summary="Authorized loopback response completely received.",
+                        **({"response_fields":fields} if fields else {}))
+                    # Never inspect the reserved header without both opt-ins.
+                    # httpx retains duplicate header instances via get_list.
+                    if backend_id:
+                        try:trace.backend_header(request_meta,response.headers.get_list(RESPONSE_HEADER))
+                        except Exception:trace.backend_missing(request_meta,"response_unavailable")
+                return result
+    except asyncio.CancelledError:
+        if trace and backend_id:trace.backend_missing(request_meta,"request_interrupted")
+        raise
     except Issue:
+        if trace and backend_id:trace.backend_missing(request_meta,"response_unavailable")
         raise
     except Exception as exc:
+        if trace and backend_id:trace.backend_missing(request_meta,"response_unavailable")
+        if trace:trace.request_event(request_meta,"upstream_error",summary="Loopback forwarding failed or timed out; raw error withheld.")
         raise Issue("已登记本地服务不可达或超时（"+type(exc).__name__+"）。", "BLOCKED") from None
 
 def _service_url(revision: dict, path: str | None) -> str:
@@ -191,6 +221,19 @@ async def _text_value(locator: Any) -> str:
 async def _step(page: Any, step: dict, revision: dict, state: dict) -> Any:
     action, target, value = step["action"], step.get("target"), step.get("value")
     timeout = step.get("timeout_ms", 2000)
+    trace=state.get("runtime_trace")
+    if action=="wait_requests":
+        if trace is None:raise Issue("运行时追踪不可用，无法核验请求完成条件。","UNVERIFIED")
+        path=value["path"]
+        if state["service"]:
+            try:validate_service_url(revision,_service_url(revision,path),value.get("method") or (revision["service"].get("allowed_methods") or ["GET"])[0])
+            except Exception:raise Issue("等待请求路径不在登记授权范围。","UNVERIFIED") from None
+        observed=await trace.wait_finished(path,value["count"],value.get("method"),timeout)
+        trace.emit("wait_requests",path=path,status="OBSERVED" if observed is not None else "UNVERIFIED",
+                   summary="Waited for real completed-request count, not a fixed delay.",
+                   expected_count=value["count"],observed_count=observed)
+        if observed is None:raise Issue("限定时间内未确认指定请求完成数量。","UNVERIFIED")
+        return {"observed":True,"completed_requests":observed}
     if action == "open":
         url = (_service_url(revision, step.get("path")) if state["service"]
                else _static_url(revision, step.get("path")))
@@ -213,11 +256,24 @@ async def _step(page: Any, step: dict, revision: dict, state: dict) -> Any:
             raise Issue("静态项目不允许发起接口请求。", "BLOCKED")
         url = _service_url(revision, step["path"])
         body = json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8") if "value" in step else None
+        request_meta=None
         try:
-            response = await _service_request(revision, url, step["method"], body, {"content-type": "application/json"})
+            validate_service_url(revision,url,step["method"])
+            if trace:request_meta=trace.new_request(step["method"],url,True,source="api_step")
+            response = await _service_request(revision, url, step["method"], body, {"content-type": "application/json"},
+                                              trace=trace,request_meta=request_meta)
+            if trace:
+                fields=trace.response_fields(response["body"],response["content_type"],request_meta)
+                trace.request_event(request_meta,"api_response",response["status_code"],
+                    summary="Real API-step response received.",**({"response_fields":fields} if fields else {}))
+                trace.request_event(request_meta,"api_finished",response["status_code"],summary="Authorized API step completed.")
         except Issue:
+            if trace:trace.request_event(request_meta,"api_failed",summary="API step failed or blocked; raw error withheld.")
             raise
         except Exception:
+            if trace:
+                if not request_meta:request_meta=trace.new_request(step["method"],url,False,source="api_step")
+                trace.request_event(request_meta,"api_failed",summary="API step not authorized or failed; no raw data stored.")
             raise Issue("接口请求不符合登记服务授权范围。", "BLOCKED") from None
         parsed = None
         valid = False
@@ -236,6 +292,17 @@ async def _step(page: Any, step: dict, revision: dict, state: dict) -> Any:
         return {k: v for k, v in state["api"].items() if k != "json"}
     loc = await _loc(page, target, timeout)
     try:
+        if action == "observe":
+            # Explicit approved unique visible target only. Never interrogate
+            # controls, password fields, editable content or sensitive subtree.
+            safe=await loc.evaluate("""(el) => !el.closest('input,textarea,select,[contenteditable],[data-sensitive]')""",timeout=timeout)
+            if not safe:raise Issue("此目标不允许作为可见状态读取。","UNVERIFIED")
+            observed=await _text_value(loc)
+            shown=trace.value(observed) if trace else {"value_available":False}
+            if trace:
+                trace.emit("dom_read",assertion_id="step:"+step["step_id"],observation_ids=["step:"+step["step_id"]],target_type="test_id" if "test_id" in target else "role_name",
+                           summary="Approved visible DOM target read; non-allowlisted text withheld.",**shown)
+            return {"observed":True,**shown}
         if action == "fill":
             if not await loc.is_editable():
                 raise Issue("输入控件不可编辑。", "FAIL")
@@ -460,11 +527,22 @@ def blocked_case(run_id: str, revision: dict, case: dict, message: str, status: 
 async def _run_plan(page: Any, revision: dict, case: dict, run_id: str, directory: Path, state: dict):
     observations, evidence = [], []
     service = state["service"]
+    trace=state.get("runtime_trace")
     async def evaluate(a: dict, step_id: str | None) -> None:
         details = {}
+        measured=False
         try:
             actual, details = await _assert(page, a, state)
             status = "PASS" if _matches(a, actual) else "FAIL"
+            measured=True
+            # Preserve actual read time BEFORE screenshot/evidence IO; a late
+            # network response can occur while the screenshot is being saved.
+            if trace and a.get("target"):
+                trace.emit("dom_read",step_id=step_id,status=status,assertion_id=a["assertion_id"],
+                           observation_ids=[a["assertion_id"]],assertion_kind=a["kind"],
+                           target_type="test_id" if "test_id" in a["target"] else "role_name",
+                           summary="Approved assertion target read at measurement time; evidence follows separately.",
+                           **trace.value(actual))
         except Issue as exc:
             actual, status = str(exc), exc.status
             if a["kind"].startswith("api_") and state.get("api"):
@@ -478,6 +556,16 @@ async def _run_plan(page: Any, revision: dict, case: dict, run_id: str, director
         evidence.extend(await _capture(page, directory, obs, state, details,
                                        visual=not a["kind"].startswith("api_"), api_evidence=api_evidence))
         observations.append(obs)
+        if trace:
+            extra={"assertion_id":a["assertion_id"],"observation_ids":[a["assertion_id"]],
+                   "observation_evidence_ids":list(obs["evidence_ids"]),"assertion_kind":a["kind"]}
+            if a.get("target"):
+                extra["target_type"]="test_id" if "test_id" in a["target"] else "role_name"
+            if measured:
+                shown=trace.value(actual) if a.get("target") and not a["kind"].startswith("api_") else {"value_available":False}
+                extra.update(shown)
+            trace.emit("assertion",step_id=step_id,status=obs["status"],
+                       summary="Deterministic assertion observation; non-allowlisted data withheld.",**extra)
 
     steps = case["steps"]
     # API-only cases never need to load an unrelated page.
@@ -492,6 +580,9 @@ async def _run_plan(page: Any, revision: dict, case: dict, run_id: str, director
     last_step = None
     for step in steps:
         last_step = step["step_id"]
+        if trace:
+            trace.current_step=last_step
+            trace.emit("step_start",summary="Approved browser/API step began.",action=step["action"])
         a = {"assertion_id": "step:"+last_step, "kind": "step", "target": step.get("target"), "expected": step["action"]}
         try:
             actual = await _step(page, step, revision, state)
@@ -507,12 +598,18 @@ async def _run_plan(page: Any, revision: dict, case: dict, run_id: str, director
                                        visual=halted and step["action"]!="api",
                                        api_evidence=step["action"]=="api" and state.get("api") is not None))
         observations.append(obs)
+        if trace:
+            trace.emit("step_end",status=obs["status"],summary="Approved execution step ended.",
+                       action=step["action"],assertion_id=obs["assertion_id"],observation_ids=[obs["assertion_id"]],
+                       observation_evidence_ids=list(obs["evidence_ids"]))
         if halted:
+            if trace:trace.current_step=None
             break
         for assertion in case["assertions"]:
             if assertion.get("step_id") == last_step:
                 await evaluate(assertion, last_step)
                 attempted.add(assertion["assertion_id"])
+        if trace:trace.current_step=None
     for a in case["assertions"]:
         if a["assertion_id"] in attempted:
             continue
@@ -527,13 +624,13 @@ def _api_only(case: dict) -> bool:
     return bool(case["steps"]) and all(step["action"]=="api" for step in case["steps"]) and all(
         assertion["kind"].startswith("api_") for assertion in case["assertions"])
 
-async def run_api_case(revision: dict, case: dict, run_id: str, directory: Path):
+async def run_api_case(revision: dict, case: dict, run_id: str, directory: Path, trace=None):
     if revision.get("mode") not in {"service","combined"} or not (revision.get("service") or {}).get("authorized"):
         return blocked_case(run_id,revision,case,"接口验收需要明确且已授权的回环服务。")
-    state={"service":True,"loaded":set(),"blocked_navigation":False,"blocked_requests":0,"api":None,"csv":None}
+    state={"service":True,"loaded":set(),"blocked_navigation":False,"blocked_requests":0,"api":None,"csv":None,"runtime_trace":trace}
     return await _run_plan(None,revision,case,run_id,directory,state)
 
-async def run_case(browser: Any, revision: dict, case: dict, run_id: str, directory: Path) -> tuple[dict, list[dict], list[dict]]:
+async def run_case(browser: Any, revision: dict, case: dict, run_id: str, directory: Path, trace=None) -> tuple[dict, list[dict], list[dict]]:
     if not revision.get("can_run") or revision.get("mode") == "source":
         return blocked_case(run_id, revision, case, "项目仅含源码或缺可运行入口/已授权服务。")
     service = revision.get("mode") in {"service", "combined"} and bool(revision.get("service"))
@@ -544,7 +641,7 @@ async def run_case(browser: Any, revision: dict, case: dict, run_id: str, direct
             snapshot_root(revision["project_id"], revision["revision"])
         except Exception:
             return blocked_case(run_id, revision, case, "项目快照缺失或未通过完整性核验。")
-    state = {"service": service, "loaded": set(), "blocked_navigation": False, "blocked_requests": 0, "api": None, "csv": None}
+    state = {"service": service, "loaded": set(), "blocked_navigation": False, "blocked_requests": 0, "api": None, "csv": None, "runtime_trace":trace}
     context = await browser.new_context(viewport={"width": 1280, "height": 860}, device_scale_factor=1,
                                         locale="en-US", timezone_id="UTC", service_workers="block",
                                         offline=True, accept_downloads=True, reduced_motion="reduce", permissions=[])
@@ -554,14 +651,47 @@ async def run_case(browser: Any, revision: dict, case: dict, run_id: str, direct
         page.set_default_timeout(2000)
         origin = _origin(_service_url(revision, None)) if service else _ORIGIN
 
+        def authorized(req):
+            try:
+                if _origin(req.url)!=origin:return False
+                if req.is_navigation_request() and req.frame!=page.main_frame:return False
+                if service:validate_service_url(revision,req.url,req.method)
+                elif req.method!="GET":return False
+                return True
+            except Exception:return False
+
+        def request_meta(req):
+            return trace.browser_request(req,authorized(req)) if trace else None
+        if trace:
+            def on_request(req):
+                request_meta(req)
+            def on_response(response):
+                try:trace.request_event(request_meta(response.request),"request_response",response.status,
+                                        summary="Browser received intercepted response.")
+                except Exception:pass
+            def on_finished(req):
+                try:trace.request_event(request_meta(req),"request_finished",summary="Browser confirmed response body received.")
+                except Exception:pass
+            def on_failed(req):
+                try:trace.request_event(request_meta(req),"request_failed",summary="Browser request failed or was aborted.")
+                except Exception:pass
+            context.on("request",on_request)
+            context.on("response",on_response)
+            context.on("requestfinished",on_finished)
+            context.on("requestfailed",on_failed)
+            page.on("console",trace.console)
+            page.on("pageerror",trace.page_error)
+
         async def route_request(route: Any) -> None:
             req = route.request
+            meta=request_meta(req)
             try:
                 if _origin(req.url) != origin or (req.is_navigation_request() and req.frame != page.main_frame):
                     raise ValueError
                 if service:
                     response = await _service_request(revision, req.url, req.method, req.post_data_buffer,
-                                                      {k:v for k,v in req.headers.items() if k.lower() in {"content-type","accept"}})
+                                                      {k:v for k,v in req.headers.items() if k.lower() in {"content-type","accept"}},
+                                                      trace=trace,request_meta=meta)
                     status, data, mime = response["status_code"], response["body"], response["content_type"]
                 else:
                     if req.method != "GET":
@@ -582,6 +712,7 @@ async def run_case(browser: Any, revision: dict, case: dict, run_id: str, direct
                     "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
                 })
             except Exception:
+                if trace:trace.request_event(meta,"request_blocked",summary="Request denied or forwarding unavailable; no raw URL/error retained.")
                 state["blocked_requests"] += 1
                 if req.is_navigation_request():
                     state["blocked_navigation"] = True
@@ -607,22 +738,51 @@ async def run_case(browser: Any, revision: dict, case: dict, run_id: str, direct
 async def execute_cases(revision: dict, cases: list[dict], run_id: str, directory: Path, publish) -> None:
     """Publish each case incrementally. API-only observations don't require Chromium."""
     from contextlib import AsyncExitStack
+    try:trace_run=TraceRun(run_id,revision)
+    except Exception:trace_run=None
+
+    def start_trace(case):
+        try:
+            t=trace_run.case(case) if trace_run else None
+            if t:t.emit("case_start",summary="Independent case execution began.")
+            return t
+        except Exception:return None
+
+    def publish_traced(result,t):
+        case_result,observations,evidence=result
+        case_result["trace_status"]="UNAVAILABLE"
+        case_result["trace_evidence_ids"]=[]
+        if t:
+            try:
+                t.emit("case_end",status=case_result["status"],summary="Case execution ended.")
+                document=t.seal()
+                meta=_record(directory,t.case_id,"trace","runtime_trace",
+                             (json.dumps(document,ensure_ascii=False,allow_nan=False,separators=(",",":"))+"\n").encode("utf-8"))
+                evidence.append(meta)
+                case_result["trace_status"]="TRUNCATED" if document["truncated"] else "RECORDED"
+                case_result["trace_evidence_ids"]=[meta["evidence_id"]]
+            except Exception:
+                # This is optional evidence, independent of original assertions.
+                case_result["trace_limitation"]="运行时追踪证据无法保存；不改变已有功能断言。"
+        publish(case_result,observations,evidence)
+
     if not revision.get("can_run") or revision.get("mode") == "source":
         for case in cases:
-            publish(*blocked_case(run_id, revision, case, "项目仅含源码或无法运行。"))
+            publish_traced(blocked_case(run_id, revision, case, "项目仅含源码或无法运行。"),start_trace(case))
         return
     async with AsyncExitStack() as stack:
         browser = None
         startup_error = None
         deadline = asyncio.get_running_loop().time()+180
         for case in cases:
+            t=start_trace(case)
             remaining = deadline-asyncio.get_running_loop().time()
             if remaining <= 0:
-                publish(*blocked_case(run_id,revision,case,"已达整轮测试时间上限。"))
+                publish_traced(blocked_case(run_id,revision,case,"已达整轮测试时间上限。"),t)
                 continue
             try:
                 if _api_only(case):
-                    result = await asyncio.wait_for(run_api_case(revision,case,run_id,directory),timeout=min(35,remaining))
+                    result = await asyncio.wait_for(run_api_case(revision,case,run_id,directory,trace=t),timeout=min(35,remaining))
                 else:
                     if browser is None and startup_error is None:
                         try:
@@ -635,9 +795,26 @@ async def execute_cases(revision: dict, cases: list[dict], run_id: str, director
                     if startup_error:
                         result = blocked_case(run_id,revision,case,startup_error)
                     else:
-                        result = await asyncio.wait_for(run_case(browser,revision,case,run_id,directory),timeout=min(35,remaining))
+                        result = await asyncio.wait_for(run_case(browser,revision,case,run_id,directory,trace=t),timeout=min(35,remaining))
+            except asyncio.CancelledError:
+                # Preserve observed prefix, but never manufacture a completed
+                # case or resurrect the cancelled functional run.
+                try:
+                    callback=getattr(publish,"partial_trace",None)
+                    if t and callback:
+                        t.truncated=True;t.limitations.add("用例执行被中断；仅保留实际观察到的事件前缀。")
+                        t.emit("case_end",status="INTERRUPTED",summary="Execution interrupted; no fabricated completion.")
+                        document=t.seal()
+                        meta=_record(directory,t.case_id,"trace","runtime_trace",
+                            (json.dumps(document,ensure_ascii=False,allow_nan=False,separators=(",",":"))+"\n").encode("utf-8"))
+                        callback(meta)
+                except Exception:
+                    pass
+                raise
             except TimeoutError:
+                if t:
+                    t.truncated=True;t.limitations.add("用例执行超过时限；仅保留实际观察到的事件。")
                 result = blocked_case(run_id,revision,case,"用例超过限定执行时间。")
             except Exception as exc:
                 result = blocked_case(run_id,revision,case,"未能采集完整证据（"+type(exc).__name__+"）。","UNVERIFIED")
-            publish(*result)
+            publish_traced(result,t)

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { errorText, modes, v2, v2Project, write } from './v2Api'
 import type { ProjectMode, ProjectRevision, Service } from './v2Api'
 const emit = defineEmits<{ created: [item: ProjectRevision] }>()
@@ -15,10 +15,13 @@ const url = ref('')
 const prefix = ref('/')
 const methods = ref(['GET','HEAD'])
 const authorize = ref(false)
+const backendTraceAuthorized=ref(false)
 const consent = ref(false)
 const busy = ref(false)
 const error = ref('')
 const needsService = computed(() => mode.value === 'service' || mode.value === 'combined')
+watch(needsService,enabled=>{if(!enabled)backendTraceAuthorized.value=false})
+watch(authorize,enabled=>{if(!enabled)backendTraceAuthorized.value=false})
 const needsSource = computed(() => mode.value !== 'service')
 const kept = computed(() => files.value.filter(f => !f.skip))
 const total = computed(() => kept.value.reduce((n, f) => n + f.file.size, 0))
@@ -71,7 +74,7 @@ async function open(snapshot?:ProjectRevision) {
  url.value = snapshot?.service?.base_url || ''
  prefix.value = snapshot?.service?.path_prefix || '/'
  methods.value = snapshot?.service?.allowed_methods.slice() || ['GET','HEAD']
- authorize.value = false; consent.value = false; error.value = ''
+ authorize.value = false; backendTraceAuthorized.value=false; consent.value = false; error.value = ''
  await nextTick(); dialog.value?.showModal()
 }
 async function submit() {
@@ -98,7 +101,7 @@ async function submit() {
    }
   }
   if (needsService.value) {
-   const service:Service = { base_url:url.value.trim(), path_prefix:prefix.value.trim(), allowed_methods:methods.value.slice(), authorized:authorize.value }
+   const service:Service = { base_url:url.value.trim(), path_prefix:prefix.value.trim(), allowed_methods:methods.value.slice(), authorized:authorize.value, backend_trace_authorized:backendTraceAuthorized.value }
    payload.service = service
   }
   const path = parent.value ? v2Project(parent.value.project_id)+'/revisions' : v2+'/projects/import'
@@ -140,6 +143,7 @@ defineExpose({ open })
      <label>允许访问的路径范围<input v-model="prefix" placeholder="/" :disabled="busy" /></label>
      <div class="v2-checkgroup" aria-label="允许的接口方法"><label class="v2-check" v-for="method in ['GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS']" :key="method"><input type="checkbox" :value="method" v-model="methods" :disabled="busy" />{{ method }}</label></div>
      <label class="v2-check"><input type="checkbox" v-model="authorize" :disabled="busy" />我有权测试此本地服务，允许以上路径与方法，仅使用合成数据。</label>
+     <div class="v2-subpanel"><h4>可选：后端服务自报观测</h4><p class="v2-muted">默认关闭。仅在本次服务登记和经人工批准的用例都允许时，平台才发送限定追踪协议头。服务必须由你主动接入 SDK；ShipReady 不自动插桩、不采集业务请求体或数据库数据，不证明实际源码执行。</p><label class="v2-check"><input type="checkbox" v-model="backendTraceAuthorized" :disabled="busy||!authorize"/>我有权允许此回环服务使用后端追踪协议，仅接收已批准的合成标签和时序。</label></div>
     </section>
     <label class="v2-check"><input type="checkbox" v-model="consent" :disabled="busy" />确认本次选择是有权处理的验收项目，已移除密码、令牌和真实业务数据。已知敏感目录将忽略。</label>
     <p v-if="error" role="alert" class="v2-error">{{ error }}</p>

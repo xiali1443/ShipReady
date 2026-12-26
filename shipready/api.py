@@ -44,12 +44,14 @@ LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 FIXTURES = ("good", "faulty")
 # Each v2 domain owns its router and database tables. Legacy routes and storage
 # remain untouched. These imports are resolved at application construction.
-V2_MODULES = ("v2_projects", "v2_cases", "v2_runs", "v2_source", "v2_analysis", "v2_reports")
+V2_MODULES = ("v2_projects", "v2_cases", "v2_runs", "v2_source", "v2_analysis", "v2_knowledge", "v2_api_coverage", "v2_reports")
 V2_PREREQUISITES = {
     "v2_cases": ("v2_projects",),
     "v2_runs": ("v2_projects", "v2_cases", "v2_execution"),
     "v2_source": ("v2_projects", "v2_cases", "v2_runs", "source_index", "impact"),
     "v2_analysis": ("local_analysis", "v2_projects", "v2_cases", "v2_runs", "v2_source"),
+    "v2_knowledge": ("v2_projects", "v2_cases", "v2_runs"),
+    "v2_api_coverage": ("v2_projects", "v2_runs"),
     "v2_reports": ("v2_runs",),
 }
 MAX_ACTIVE = 8

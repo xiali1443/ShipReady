@@ -5,10 +5,12 @@ import V2ProjectImport from './V2ProjectImport.vue'
 import V2CaseEditor from './V2CaseEditor.vue'
 import V2RunView from './V2RunView.vue'
 import V2Analysis from './V2Analysis.vue'
+import V2Knowledge from './V2Knowledge.vue'
+import V2ApiCoverage from './V2ApiCoverage.vue'
 import { active, errorText, formatDate, modes, query, read, short, showValue, statusLabel, targetLabel, tone, v2, v2Case, v2Project, v2Revision, v2Run, write } from './v2Api'
 import type { AnalysisTask, CaseDefinition, CaseVersion, ProjectRevision, Run, RunEvent } from './v2Api'
 const emit=defineEmits<{ legacy:[] }>()
-const sections={project:'01 项目与快照',cases:'02 用例与审核',run:'03 执行与复核',analysis:'04 本地 AI'}
+const sections={project:'01 项目与快照',cases:'02 用例与审核',run:'03 执行与复核',analysis:'04 AI',knowledge:'05 业务规则与覆盖',apiCoverage:'06 接口目录与覆盖'}
 type Section=keyof typeof sections
 const section=ref<Section>('project')
 const projects=ref<ProjectRevision[]>([])
@@ -201,8 +203,9 @@ async function saved(item:CaseVersion){
  try{await reloadCases();if(token===scope){notice.value='用例草稿已保存。请人工核对独立依据后批准。';section.value='cases'}}
  catch(err){if(token===scope)error.value=errorText(err)}
 }
-function newCase(draft?:CaseDefinition){if(projectId.value)void caseEditor.value?.open(projectId.value,draft)}
-function editCase(item:CaseVersion){void caseEditor.value?.open(projectId.value,item,true)}
+function newCase(draft?:CaseDefinition){if(projectId.value)void caseEditor.value?.open(projectId.value,draft,false,revisionId.value,'','',!!project.value?.service?.backend_trace_authorized)}
+function requirementCase(reference:string,title:string){if(projectId.value)void caseEditor.value?.open(projectId.value,undefined,false,revisionId.value,reference,title,!!project.value?.service?.backend_trace_authorized)}
+function editCase(item:CaseVersion){void caseEditor.value?.open(projectId.value,item,true,revisionId.value,'','',!!project.value?.service?.backend_trace_authorized)}
 async function loadHistory(item:CaseVersion){
  const token=++historyToken, captured=scope
  historyId.value=item.case_id;histories.value=[];historyBusy.value=true;historyVersion.value=item.case_version
@@ -306,9 +309,9 @@ onUnmounted(()=>{++scope;++loadToken;++runToken;++revisionToken;++fileToken;++hi
      <header class="v2-project-header"><p class="eyebrow">PROJECT / {{ modes[project.mode] }}</p><div class="v2-row v2-between"><h1>{{project.name}}</h1><span class="badge" :data-tone="project.source_binding==='verified'?'pass':'warn'">{{project.source_binding==='verified'?'快照已验证':'运行绑定未验证'}}</span></div><p class="v2-muted v2-wrap">当前目标：{{project.revision}} · {{project.revision===latest?.revision?'最新快照':'历史快照'}}</p></header>
      <template v-if="section==='project'">
       <section class="v2-panel">
-       <div class="v2-row v2-between"><h2>项目识别结果</h2><button class="button button-main" @click="chooseSection('cases')">下一步：用例与审核</button></div>
+       <div class="v2-row v2-between"><h2>项目识别结果</h2><div class="v2-row v2-actions"><button class="button button-quiet" @click="chooseSection('knowledge')">登记业务需求与预期</button><button class="button button-quiet" @click="chooseSection('apiCoverage')">登记接口目录与覆盖</button><button class="button button-main" @click="chooseSection('cases')">下一步：用例与审核</button></div></div>
        <dl class="v2-definition"><dt>可执行验收</dt><dd>{{project.can_run?'可以（以实际运行为准）':'不可执行；可查看源码和缺口'}}</dd><dt>识别技术栈</dt><dd>{{project.stack.join('、')||'未识别'}}</dd><dt>入口 / 资源根</dt><dd>{{project.entry||'未识别'}} · {{project.asset_root||'项目根目录'}}</dd><dt>识别构建产物</dt><dd>{{project.artifacts?.join('、')||'无'}}</dd><dt>可登记模式</dt><dd>{{project.available_modes?.map(m=>modes[m]||m).join('、')||modes[project.mode]}}</dd><dt>快照摘要</dt><dd class="mono">{{project.content_digest||'—'}}</dd><dt>源文件</dt><dd>{{project.files.length}} 个已保存文件 · {{project.ignored.length}} 个忽略路径</dd></dl>
-       <section v-if="project.service" class="v2-subpanel"><h3>已登记回环服务</h3><p class="v2-wrap">{{project.service.base_url}}{{project.service.path_prefix}} · {{project.service.allowed_methods.join('、')}}</p><p class="v2-muted">仅限授权范围。源码和运行目标可能无法匹配，不作确定行级归因。</p></section>
+       <section v-if="project.service" class="v2-subpanel"><h3>已登记回环服务</h3><p class="v2-wrap">{{project.service.base_url}}{{project.service.path_prefix}} · {{project.service.allowed_methods.join('、')}}</p><p class="v2-muted">仅限授权范围。源码和运行目标可能无法匹配，不作确定行级归因。</p><p :class="project.service.backend_trace_authorized?'v2-notice':'v2-muted'">后端自报观测：{{project.service.backend_trace_authorized?'此固定服务登记已允许（仍需单独批准用例及服务主动接入SDK）':'未授权，不发送后端追踪协议头'}}。</p></section>
        <div v-if="project.missing.length" class="v2-notice"><strong>识别缺口</strong><ul><li v-for="item in project.missing" :key="item">{{item}}</li></ul></div>
        <details v-if="project.ignored.length" open><summary>忽略项与原因（{{project.ignored.length}}）</summary><ul class="v2-pathlist"><li v-for="item in project.ignored" :key="item.path">{{item.path}} · {{pathLabel(item.reason)}}</li></ul></details>
       </section>
@@ -335,6 +338,8 @@ onUnmounted(()=>{++scope;++loadToken;++runToken;++revisionToken;++fileToken;++hi
       <V2RunView v-if="run" :key="run.run_id" :run="run" :runs="runs" :project-cases="cases" :target-revision="project" :busy="busy" :stream="stream" @cancel="cancel" @retest="startRun" @analyze="analyze"/>
       <p v-else class="v2-muted">没有选中验收运行。</p>
      </template>
+     <V2ApiCoverage v-if="section==='apiCoverage'" :key="projectId+':'+revisionId" :project="project" :run="run" :runs="runs"/>
+     <V2Knowledge v-if="section==='knowledge'" :key="projectId+':'+revisionId" :project="project" :run="run" :runs="runs" @case-draft="requirementCase"/>
      <V2Analysis v-if="section==='analysis'" :key="projectId" :project="project" :run="run" :preferred-case="preferredCase" :preferred-task="preferredTask" @draft="draft"/>
     </template>
    </main>

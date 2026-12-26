@@ -16,7 +16,7 @@ from fastapi import APIRouter, Body
 from .v2_common import connect, error, new_id, utc_now
 
 router = APIRouter()
-_ACTIONS = frozenset({"open", "fill", "select", "click", "wait", "reload", "resize", "read_table", "download", "api"})
+_ACTIONS = frozenset({"open", "fill", "select", "click", "wait", "reload", "resize", "read_table", "download", "api", "observe", "wait_requests"})
 _ASSERTIONS = frozenset({"text", "text_contains", "visible", "row_count", "money_cents", "persisted_text",
                         "repeated_submission", "csv_header", "csv_rows", "no_overflow", "api_status", "api_field"})
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}$")
@@ -25,7 +25,7 @@ _ROLES = frozenset({"button", "textbox", "checkbox", "radio", "combobox", "listb
                     "switch", "spinbutton", "list", "listitem", "menuitem", "searchbox", "img", "article"})
 _STEP_FIELDS = {"step_id", "action", "target", "target_id", "test_id", "value", "path", "method", "timeout_ms"}
 _ASSERT_FIELDS = {"assertion_id", "kind", "target", "target_id", "test_id", "expected", "step_id", "field", "timeout_ms"}
-_DEFINITION = {"project_id", "title", "requirement_refs", "preconditions", "steps", "assertions", "oracle_source", "cleanup"}
+_DEFINITION = {"project_id", "title", "requirement_refs", "preconditions", "steps", "assertions", "oracle_source", "cleanup", "trace_policy"}
 _MAX_JSON = 256 * 1024
 _MAX_CASES = 200
 
@@ -97,14 +97,22 @@ def _step(row: Any, index: int) -> dict:
     _require(isinstance(action, str) and action in _ACTIONS, "不支持的步骤动作。", field)
     ident = _ident(row.get("step_id", f"s{index+1}"), field+".step_id")
     out = {"step_id": ident, "action": action}
-    target = _target(row, field+".target", action in {"fill", "select", "click", "wait", "read_table", "download"})
-    _require(target is None or action in {"fill", "select", "click", "wait", "read_table", "download"}, "该动作不接受定位。", field)
+    target = _target(row, field+".target", action in {"fill", "select", "click", "wait", "read_table", "download", "observe"})
+    _require(target is None or action in {"fill", "select", "click", "wait", "read_table", "download", "observe"}, "该动作不接受定位。", field)
     if target is not None:
         out["target"] = target
     if action in {"fill", "select"}:
         out["value"] = _text(row.get("value"), field+".value", 1500, nonblank=False)
     elif action == "wait" and row.get("value") is not None:
         out["value"] = _text(row["value"], field+".value")
+    elif action == "wait_requests":
+        from .runtime_trace import safe_policy_path
+        value=row.get("value")
+        _require(isinstance(value,dict) and set(value)<= {"path","count","method"} and safe_policy_path(value.get("path"))
+                 and type(value.get("count")) is int and 1<=value["count"]<=20
+                 and (value.get("method") is None or value["method"] in {"GET","HEAD","POST","PUT","PATCH","DELETE","OPTIONS"}),
+                 "等待请求需明确安全路径、1–20 次真实完成和可选HTTP方法。",field)
+        out["value"]=value
     elif action == "resize":
         value = row.get("value")
         _require(isinstance(value, dict) and set(value) == {"width", "height"} and
@@ -179,6 +187,41 @@ def _assertion(row: Any, index: int, steps: list[dict]) -> dict:
         out["timeout_ms"] = timeout
     return out
 
+def _trace_policy(raw: Any) -> dict:
+    from .runtime_trace import safe_policy_key,safe_policy_path,safe_policy_value
+    _require(isinstance(raw,dict) and raw.get("synthetic") is True and set(raw)<=
+             {"synthetic","paths","query_values","response_values","dom_values","backend_trace","backend_trace_names"},
+             "追踪值仅适用于明确批准的合成数据白名单。","trace_policy")
+    out={"synthetic":True}
+    paths=raw.get("paths",[])
+    _require(isinstance(paths,list) and len(paths)<=30 and all(safe_policy_path(p) for p in paths),
+             "追踪路径必须是精确、无查询的安全相对URL路径。","trace_policy.paths")
+    out["paths"]=list(dict.fromkeys(paths))
+    for field in ("query_values","response_values"):
+        values=raw.get(field,{})
+        _require(isinstance(values,dict) and len(values)<=8,"追踪字段白名单过大。","trace_policy."+field)
+        for key,items in values.items():
+            _require(safe_policy_key(key) and isinstance(items,list) and 1<=len(items)<=16 and
+                     all(safe_policy_value(v) and (field!="query_values" or isinstance(v,str)) for v in items),
+                     "追踪仅可允许有限的明确合成字段值，不允许敏感字段。","trace_policy."+field)
+        out[field]=values
+    dom=raw.get("dom_values",[])
+    _require(isinstance(dom,list) and len(dom)<=32 and all(safe_policy_value(v) for v in dom),
+             "DOM 追踪值必须是短小的明确合成白名单。","trace_policy.dom_values")
+    out["dom_values"]=dom
+    if "backend_trace" in raw:
+        _require(type(raw["backend_trace"]) is bool,"后端追踪必须明确布尔开关。","trace_policy.backend_trace")
+        out["backend_trace"]=raw["backend_trace"]
+    if "backend_trace_names" in raw:
+        from .backend_trace_ingest import MAX_SPANS,is_safe_span_name
+        labels=raw["backend_trace_names"]
+        _require(isinstance(labels,list) and len(labels)<=MAX_SPANS and all(is_safe_span_name(n) for n in labels),
+                 "只允许有限、明确批准的安全静态后端标签。","trace_policy.backend_trace_names")
+        _require(not labels or raw.get("backend_trace") is True,"启用后端追踪后才能批准额外标签。","trace_policy.backend_trace_names")
+        _require(len(set(labels))==len(labels),"后端追踪标签不能重复。","trace_policy.backend_trace_names")
+        out["backend_trace_names"]=labels
+    return out
+
 def validate_draft(payload: Any) -> dict:
     """Normalize a draft; AI may use this validator, never the review transition."""
     _require(isinstance(payload, dict) and not set(payload) - _DEFINITION, "用例包含未知字段。")
@@ -209,8 +252,11 @@ def validate_draft(payload: Any) -> dict:
             _canonical(oracle)
     cleanup = payload.get("cleanup", "isolated browser context; authorized synthetic service data only")
     _text(cleanup, "cleanup", 1500, nonblank=False)
-    return {"project_id": project_id, "title": title, "requirement_refs": refs, "preconditions": preconditions,
-            "steps": steps, "assertions": assertions, "oracle_source": oracle, "cleanup": cleanup}
+    definition={"project_id": project_id, "title": title, "requirement_refs": refs, "preconditions": preconditions,
+                "steps": steps, "assertions": assertions, "oracle_source": oracle, "cleanup": cleanup}
+    if payload.get("trace_policy") is not None:
+        definition["trace_policy"]=_trace_policy(payload["trace_policy"])
+    return definition
 
 def rule_digest(definition: dict) -> str:
     # Names and timestamps do not define acceptance. Test inputs and oracle
@@ -226,6 +272,8 @@ def _validate_approval(d: dict) -> None:
         any(isinstance(oracle.get(k), str) and bool(oracle[k].strip()) for k in ("source", "id", "reference", "description", "text")))
     _require(bool(d["requirement_refs"]) and bool(has_source) and bool(d["assertions"]),
              "批准前必须提供需求引用、独立预期来源及断言。不能使用待测实际值充当预期。", "oracle_source")
+    from .v2_knowledge import validate_requirement_refs
+    validate_requirement_refs(d["project_id"],d["requirement_refs"])
     steps = d["steps"]
     for a in d["assertions"]:
         prefix = steps
@@ -395,7 +443,7 @@ def case_edit(case_id: str, payload: dict = Body(...)) -> dict:
         if base is not None and (type(base) is not int or base != old["case_version"]):
             error(409, "STALE_CASE", "用例已更新，请重新读取后再编辑。")
         _require("project_id" not in info or info["project_id"] == old["project_id"], "不可迁移用例到其它项目。")
-        definition = validate_draft({**{k: old[k] for k in _DEFINITION}, **info})
+        definition = validate_draft({**{k: old[k] for k in _DEFINITION if k in old}, **info})
         if old["case_version"] >= 200:
             error(409, "CASE_VERSION_LIMIT", "该用例达到版本数上限。")
         return _insert(conn, definition, case_id, old["case_version"]+1)
@@ -406,7 +454,7 @@ def case_copy(case_id: str, payload: dict = Body(default={})) -> dict:
     ver = payload.get("case_version")
     _require(ver is None or (type(ver) is int and ver > 0), "复制用例版本格式无效。")
     old = get_case(case_id, ver)
-    definition = {k: old[k] for k in _DEFINITION}
+    definition = {k: old[k] for k in _DEFINITION if k in old}
     if "title" in payload:
         definition["title"] = payload["title"]
     return create_case(definition)

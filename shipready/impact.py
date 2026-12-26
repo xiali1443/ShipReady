@@ -190,19 +190,9 @@ def rank_candidates(index: SourceIndex, run: dict, cases: list[dict], changes: l
         targets = observation_targets(obs, case)
         traces = _records(obs.get("trace_refs"))
         loaded = {t.get("path") for t in traces if t.get("kind") == "loaded_asset" and isinstance(t.get("path"), str)}
-        if index.source_binding == "verified":
-            for trace in traces:
-                if trace.get("kind") not in {"runtime_stack", "stack_frame", "runtime_trace"}:
-                    continue
-                if trace.get("revision") not in {None, index.revision}:
-                    continue
-                path, line = trace.get("path"), trace.get("line")
-                if not isinstance(path, str) or not isinstance(line, int):
-                    continue
-                covering = [s for s in index.symbols.values() if s.path == path and s.start_line <= line <= s.end_line]
-                if covering:
-                    ref = min(covering, key=lambda s: (s.end_line - s.start_line, s.symbol == "<module>"))
-                    add(ref, 210, "真实运行调用栈落在此符号内，但仍不能证明缺陷根因。", evidence, cid, "runtime_trace")
+        # Legacy trace_refs contain loaded assets/context, not independently
+        # verified call frames. The runtime link API validates its own evidence;
+        # do not promote an unsealed stack-shaped dict to actual execution.
         roots = [s for s in index.symbols.values() if targets & s.targets and s.symbol != "<module>"]
         if not roots:
             roots = [s for s in index.symbols.values() if targets & s.targets]

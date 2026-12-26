@@ -86,7 +86,7 @@ def exercise(base, legacy):
             page.get_by_role("navigation", name="选择升级版项目").get_by_role(
                 "button", name=re.compile(name)).click()
             expect(page.get_by_role("heading", name=name, exact=True)).to_be_visible()
-            page.get_by_role("button", name="04 本地 AI", exact=True).click()
+            page.get_by_role("button", name="04 AI", exact=True).click()
 
         try:
             a = seed("授权竞态合成A")

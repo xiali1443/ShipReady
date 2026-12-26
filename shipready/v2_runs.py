@@ -11,10 +11,11 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Body, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 
 from .v2_cases import get_case
 from .v2_common import connect, data_dir, error, new_id, request_scope, utc_now
+from .runtime_trace import SOURCE as TRACE_SOURCE, KINDS as TRACE_KINDS, validate_document as _validate_trace_document
 
 router = APIRouter()
 _ACTIVE = {"QUEUED", "RUNNING"}
@@ -117,6 +118,8 @@ def _evidence_path(record: dict, evidence_id: str) -> Path:
                 raise OSError
         else:
             note = json.loads(data)
+            if item.get("kind")=="runtime_trace" and not _validate_trace_document(note,record,item):
+                raise OSError
             if (note.get("run_id") != record["run_id"] or note.get("revision") != record["revision"]
                 or note.get("case_id") != item.get("case_id") or note.get("assertion_id") != item.get("assertion_id")):
                 raise OSError
@@ -195,6 +198,11 @@ def get_run(run_id: str) -> dict:
             obs["limitation"] = "实测证据已缺失或无法核验，未修改原历史记录。"
             invalid_cases.add(obs["case_id"])
     for case in record["cases"]:
+        trace_ids=case.get("trace_evidence_ids",[])
+        if trace_ids and any(not availability.get(eid,False) for eid in trace_ids):
+            case["recorded_trace_status"]=case.get("trace_status")
+            case["trace_status"]="UNAVAILABLE"
+            case["trace_limitation"]="运行时追踪无法核验；不改变功能断言。"
         if case["case_id"] in invalid_cases:
             case["recorded_status"] = case["status"]
             case["status"] = _case_verdict([o for o in record["observations"] if o["case_id"]==case["case_id"]])
@@ -210,8 +218,13 @@ def _finish(record: dict, status: str, message: str) -> None:
 
 def _plan_view(case: dict) -> dict:
     from .v2_execution import redact
-    return {"case_id":case["case_id"], "case_version":case["case_version"], "rule_digest":case["rule_digest"],
-            "requirement_refs":redact(case["requirement_refs"]), "title":redact(case["title"])}
+    plan={"case_id":case["case_id"], "case_version":case["case_version"], "rule_digest":case["rule_digest"],
+          "requirement_refs":redact(case["requirement_refs"]), "title":redact(case["title"])}
+    policy=case.get("trace_policy") or {}
+    if case.get("review_state")=="approved" and policy.get("synthetic") is True and policy.get("backend_trace") is True:
+        plan["backend_trace_requested"]=True
+        plan["backend_trace_names"]=list(policy.get("backend_trace_names",[]))
+    return plan
 
 def _uncompleted(record: dict, status: str, reason: str) -> None:
     finished = {c["case_id"] for c in record["cases"]}
@@ -252,6 +265,23 @@ async def _execute(run_id: str, revision: dict, cases: list[dict], capacity) -> 
                     case["status"] = _case_verdict(observations)
                     _event(record, "case.finished", f"用例 {case['case_id']} 完成：{case['status']}", case_id=case["case_id"])
                 _mutate(run_id, change)
+            def partial_trace(meta):
+                # Cancellation marks functional state before task cleanup.
+                # This evidence-only append must not touch verdict/events or
+                # resurrect a terminal run, and accepts exactly one verified
+                # trace for a planned interrupted case.
+                with _db() as conn, conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    record=_raw(conn,run_id)
+                    if record["status"] not in _ACTIVE|{"CANCELLED","BLOCKED"}:return
+                    if any(e.get("kind")=="runtime_trace" and e.get("case_id")==meta.get("case_id") for e in record["evidence"]):return
+                    record["evidence"].append(meta)
+                    _evidence_path(record,meta["evidence_id"])
+                    for c in record["cases"]:
+                        if c["case_id"]==meta["case_id"]:
+                            c["trace_evidence_ids"]=[meta["evidence_id"]];c["trace_status"]="TRUNCATED"
+                    conn.execute("UPDATE v2_runs SET record=? WHERE run_id=?",(_json(record),run_id))
+            publish.partial_trace=partial_trace
             await execute_cases(revision, cases, run_id, directory, publish)
             def finish(record):
                 _uncompleted(record, "BLOCKED", "执行器未产生用例结果。")
@@ -295,17 +325,21 @@ async def create_run(project_id: str, revision: str, case_ids: list[str], case_v
         error(422, "INVALID_CASE_VERSION", "版本映射包含未选择用例。")
     project = get_revision(project_id, revision)
     cases = [get_case(cid, versions.get(cid)) for cid in case_ids]
+    from .v2_knowledge import validate_requirement_refs
     for c in cases:
         if c["project_id"] != project_id:
             error(409, "CASE_PROJECT_MISMATCH", "用例不属于指定项目。")
         if c["review_state"] != "approved":
             error(409, "CASE_NOT_APPROVED", "仅已人工批准的用例版本可执行。")
+        validate_requirement_refs(project_id,c.get("requirement_refs",[]))
     run_id = new_id("run")
     record = {"run_id": run_id, "id": run_id, "project_id": project_id, "revision": revision,
               "functional_status": "QUEUED", "status": "QUEUED", "created_at": utc_now(), "finished_at":None,
               "cases":[], "observations":[], "evidence":[], "events":[],
               "planned_cases":[_plan_view(c) for c in cases], "model_mode":"mock",
-              "source_binding":project.get("source_binding","unverified"), "mode":project.get("mode")}
+              "source_binding":project.get("source_binding","unverified"), "mode":project.get("mode"),
+              "backend_trace_service_authorized":bool((project.get("service") or {}).get("authorized") is True and
+                                                      (project.get("service") or {}).get("backend_trace_authorized") is True)}
     _event(record, "run.queued", "固定项目版本、已批准用例及规则摘要，等待浏览器执行。")
     directory = data_dir()
     with _db() as conn, conn:
@@ -374,12 +408,82 @@ async def run_cancel_legacy_alias(run_id: str) -> dict:
 
 @router.get("/runs/{run_id}/evidence/{evidence_id}")
 def run_evidence(run_id: str, evidence_id: str):
-    path = verified_evidence_path(run_id,evidence_id)
+    record=_get_raw(run_id)
+    path = _evidence_path(record,evidence_id)
     mime = "image/png" if path.suffix == ".png" else "application/json"
+    item=next(e for e in record["evidence"] if e["evidence_id"]==evidence_id)
+    if item.get("kind")=="runtime_trace":
+        # Serve the same verified byte buffer, not a second unverified file
+        # read performed later by FileResponse.
+        raw=path.read_bytes()
+        if hashlib.sha256(raw).hexdigest()!=item["sha256"]:
+            error(409,"EVIDENCE_UNTRUSTED","追踪证据已变更。")
+        return Response(raw,media_type=mime,headers={"Content-Disposition":f'attachment; filename="{path.name}"',
+                          "X-Content-Type-Options":"nosniff","Cache-Control":"no-store"})
     return FileResponse(path, media_type=mime, headers={
         "Content-Disposition": ("inline" if mime=="image/png" else "attachment") + f'; filename="{path.name}"',
         "X-Content-Type-Options":"nosniff", "Cache-Control":"no-store",
     })
+
+def get_trace(run_id: str, case_id: str | None=None, kind: str | None=None) -> dict:
+    """Only return digest-verified independent case traces; no reconstruction."""
+    record=_get_raw(run_id)
+    plans={p["case_id"]:p for p in record.get("planned_cases",[])}
+    if case_id is not None and case_id not in plans:
+        error(404,"TRACE_CASE_NOT_FOUND","所选用例不属于此运行。")
+    if kind is not None and kind not in TRACE_KINDS:
+        error(422,"INVALID_TRACE_KIND","未知运行时事件类型。")
+    target={case_id} if case_id is not None else set(plans)
+    limitations=set()
+    events=[];ids=[];available=set();truncated=False;seen_seq=set();seen_event=set();conflict=False
+    seen_spans=set();seen_requests=set();backend_enabled=set();backend_received=set();backend_invalid=set();backend_missing=set()
+    for cid in sorted(target):
+        meta=[e for e in record.get("evidence",[]) if e.get("kind")=="runtime_trace" and e.get("case_id")==cid]
+        if len(meta)!=1:
+            limitations.add("部分用例没有完整运行时追踪证据（旧运行、取消、未执行或采集异常）。")
+            continue
+        item=meta[0]
+        try:
+            path=_evidence_path(record,item["evidence_id"])
+            raw=path.read_bytes();note=json.loads(raw)
+            # Recheck digest on the exact bytes being interpreted, not just an
+            # earlier path read. A replaced file must not yield fake events.
+            if hashlib.sha256(raw).hexdigest()!=item["sha256"] or not _validate_trace_document(note,record,item):
+                raise OSError
+            seqs={e["seq"] for e in note["events"]};eids={e["event_id"] for e in note["events"]}
+            spans={e["span_id"] for e in note["events"] if e["kind"]=="backend_span"}
+            requests={e["request_id"] for e in note["events"] if e["kind"] in {"request_start","api_request"}}
+            if seqs&seen_seq or eids&seen_event or spans&seen_spans or requests&seen_requests:
+                conflict=True
+                raise OSError
+        except Exception:
+            limitations.add("至少一份用例追踪证据缺失、损坏或作用域不符；未展示该证据内容。")
+            continue
+        seen_seq.update(seqs);seen_event.update(eids);seen_spans.update(spans);seen_requests.update(requests)
+        available.add(cid);ids.append(item["evidence_id"])
+        if note.get("backend_trace_enabled") is True:backend_enabled.add(cid)
+        event_kinds={e["kind"] for e in note["events"]}
+        if "backend_trace_received" in event_kinds:backend_received.add(cid)
+        if "backend_trace_invalid" in event_kinds:backend_invalid.add(cid)
+        if "backend_trace_missing" in event_kinds:backend_missing.add(cid)
+        limitations.update(note["limitations"]);truncated=truncated or note["truncated"]
+        for e in note["events"]:
+            events.append({**e,"evidence_id":item["evidence_id"],"case_version":note["case_version"]})
+    events.sort(key=lambda e:e["seq"])
+    if conflict or any(events[i]["elapsed_ms"]>events[i+1]["elapsed_ms"] for i in range(len(events)-1)):
+        # Scope/sequence conflict is unsafe to display as a real timeline.
+        events=[];ids=[];available=set();backend_enabled=set();backend_received=set();backend_invalid=set();backend_missing=set()
+        limitations.add("追踪事件的全轮单调时钟/标识不一致；未展示该时间线。")
+    if kind is not None:events=[e for e in events if e["kind"]==kind]
+    return {"source":TRACE_SOURCE,"run_id":run_id,"project_id":record["project_id"],"revision":record["revision"],
+            "events":events,"evidence_ids":ids,"limitations":sorted(limitations),"truncated":truncated,
+            "available_case_ids":sorted(available),"missing_case_ids":sorted(target-available),
+            "backend_trace_enabled_case_ids":sorted(backend_enabled),"backend_trace_received_case_ids":sorted(backend_received),
+            "backend_trace_invalid_case_ids":sorted(backend_invalid),"backend_trace_missing_case_ids":sorted(backend_missing)}
+
+@router.get("/runs/{run_id}/trace")
+def run_trace(run_id: str, case_id: str | None=None, kind: str | None=None) -> dict:
+    return get_trace(run_id,case_id,kind)
 
 @router.get("/runs/{run_id}/events")
 async def run_events(run_id: str, request: Request, after: int = 0):

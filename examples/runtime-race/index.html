@@ -1,0 +1,12 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Synthetic vehicle metrics QA</title>
+<link rel="stylesheet" href="/style.css"></head><body>
+<main>
+<h1>Vehicle metrics</h1><p>Independent synthetic fixture; no real vehicles, accounts, or secrets.</p>
+<nav aria-label="Vehicles"><button data-testid="vehicle-a">CAR-A</button><button data-testid="vehicle-b">CAR-B</button><button data-testid="vehicle-c">CAR-C</button></nav>
+<dl><div><dt>Selected</dt><dd data-testid="selected-vehicle">None</dd></div>
+<div><dt>Displayed</dt><dd data-testid="chart-vehicle">None</dd></div>
+<div><dt>Metric</dt><dd data-testid="chart-value">—</dd></div></dl>
+<p data-testid="request-state">idle</p><button data-testid="privacy-probe">Blocked request probe</button>
+<p data-testid="privacy-status">not attempted</p>
+</main><script type="module" src="/app.js"></script></body></html>

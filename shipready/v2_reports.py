@@ -22,6 +22,14 @@ from .v2_common import error
 router = APIRouter()
 _TERMINAL_COMPARABLE = {"PASS", "FAIL", "PARTIAL"}
 _STATUS = {"QUEUED", "RUNNING", "PASS", "FAIL", "PARTIAL", "BLOCKED", "UNVERIFIED", "CANCELLED"}
+_RUNTIME_SECTIONS = (
+    ("coverage", "已批准需求与实测覆盖（独立证据，不是自动通过率）"),
+    ("runtime_trace", "运行态 Trace（客户端实际观察、仅元数据）"),
+    ("backend_trace", "服务自报 Span（非独立执行证明，默认关闭）"),
+    ("api_coverage", "已批准 API 实际请求覆盖（HTTP 观察，不是业务 PASS）"),
+    ("trace_links", "运行 Trace 与源码候选（不证明代码执行或根因）"),
+    ("agent_analysis", "独立 SOL Agent 建议（模型标识仅声明，不改变功能判定）"),
+)
 
 
 def _run_services():
@@ -47,10 +55,172 @@ def _case_id(case: dict[str, Any]) -> str:
     return str(case.get("case_id") or case.get("id") or "")
 
 
+def _diagnostic_scope(payload: dict[str, Any], run: dict[str, Any]) -> None:
+    """Reject a diagnostic that is not tied to this exact saved run/revision."""
+    if not isinstance(payload, dict) or any(payload.get(k) != run.get(k)
+            for k in ("run_id", "project_id", "revision")):
+        raise ValueError("diagnostic scope mismatch")
+
+
+def _coverage_summary(payload: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
+    _diagnostic_scope(payload, run)
+    result = _selected(payload, ("run_id", "project_id", "revision", "run_selection", "limitations"))
+    result["counts"] = _selected(payload.get("counts"),
+        ("approved_total", "mapped_total", "PASS", "FAIL", "NOT_TESTED", "UNKNOWN"))
+    result["rows"] = []
+    truncated = len(payload.get("rows", [])) > 128
+    case_budget, observation_budget = 128, 512
+    for row in _dict_rows(payload.get("rows"), 128):
+        entry = _selected(row, ("requirement_id", "requirement_version", "reference", "title", "status", "reason"))
+        entry["mapped_cases"] = []
+        truncated = truncated or len(row.get("mapped_cases", [])) > case_budget
+        for case in _dict_rows(row.get("mapped_cases"), case_budget):
+            item = _selected(case, ("case_id", "case_version", "rule_digest", "status", "reason"))
+            truncated = truncated or len(case.get("observation_refs", [])) > observation_budget
+            item["observation_refs"] = [_selected(obs, ("case_id", "case_version", "assertion_id", "step_id",
+                "status", "evidence_ids")) for obs in _dict_rows(case.get("observation_refs"), observation_budget)]
+            entry["mapped_cases"].append(item)
+            case_budget -= 1
+            observation_budget -= len(item["observation_refs"])
+        result["rows"].append(entry)
+    result["report_truncated"] = bool(truncated)
+    return result
+
+
+def _trace_summary(payload: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
+    _diagnostic_scope(payload, run)
+    result = _selected(payload, ("run_id", "project_id", "revision", "source", "evidence_ids", "limitations", "truncated",
+        "available_case_ids", "missing_case_ids"))
+    # Export only actual event identifiers, timing, scope and safe metadata.
+    # Even opt-in synthetic query/response values stay in the trace endpoint.
+    events = [row for row in payload.get("events", []) if isinstance(row, dict) and not _backend_event(row)]
+    result["events"] = [_selected(row, ("event_id", "seq", "elapsed_ms", "ts", "kind", "case_id", "case_version",
+        "step_id", "active_step_id", "request_id", "method", "path", "status", "duration_ms", "summary", "source",
+        "observation_ids", "observation_evidence_ids", "value_available", "level", "evidence_id"))
+        for row in events[:256]]
+    result["report_truncated"] = len(events) > 256
+    result["metadata_only"] = True
+    return result
+
+
+def _backend_event(row: dict[str, Any]) -> bool:
+    kind = row.get("kind")
+    # Even an invalid backend marker cannot become independent client proof.
+    return row.get("basis") == "service_reported" or (isinstance(kind, str) and kind.startswith("backend_"))
+
+
+def _backend_trace_summary(payload: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
+    _diagnostic_scope(payload, run)
+    result = _selected(payload, ("run_id", "project_id", "revision", "limitations", "truncated",
+        "backend_trace_enabled_case_ids", "backend_trace_received_case_ids", "backend_trace_invalid_case_ids",
+        "backend_trace_missing_case_ids"))
+    result.update(basis="service_reported_spans_and_client_observed_markers", independently_verified_execution=False,
+        backend_execution="unknown", coverage_confirmed=False, metadata_only=True)
+    backend = [row for row in payload.get("events", []) if isinstance(row, dict) and _backend_event(row)]
+    events = []
+    for row in backend:
+        # Only the collector's explicitly classified metadata is reportable.
+        if not isinstance(row.get("kind"), str):
+            continue
+        if row["kind"] not in {"backend_trace_received", "backend_trace_invalid", "backend_trace_missing", "backend_span"}:
+            continue
+        basis = "client_observed" if row["kind"] in {"backend_trace_invalid", "backend_trace_missing"} else "service_reported"
+        if row.get("basis") != basis:
+            continue
+        entry = _selected(row, ("event_id", "seq", "elapsed_ms", "ts", "kind", "case_id", "case_version", "step_id",
+            "active_step_id", "request_id", "evidence_id", "status", "span_count", "service_truncated", "reason",
+            "protocol_version", "span_id", "parent_id", "name", "span_kind", "start_offset_ms", "end_offset_ms", "duration_ms"))
+        entry.update(basis=basis, independently_verified_execution=False, coverage_confirmed=False,
+            backend_execution="unknown")
+        events.append(entry)
+    result["events"] = events[:256]
+    result["report_truncated"] = len(events) > 256
+    result["withheld_event_count"] = len(backend) - len(events)
+    result["availability"] = ("service_report_received" if any(row["kind"] == "backend_trace_received" for row in events)
+        else "observed_missing_or_invalid" if events else "not_recorded_or_not_enabled")
+    return result
+
+
+def _api_coverage_summary(payload: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
+    _diagnostic_scope(payload, run)
+    statuses = {"OBSERVED_HTTP_SUCCESS", "OBSERVED_HTTP_ERROR", "NOT_TESTED", "INCOMPLETE", "UNKNOWN"}
+    result = _selected(payload, ("run_id", "project_id", "revision", "run_selection", "run_revision", "run_status",
+        "trace_available", "trace_truncated", "limitations"))
+    result["counts"] = _selected(payload.get("counts"), ("approved_total", "OBSERVED_HTTP_SUCCESS", "OBSERVED_HTTP_ERROR",
+        "NOT_TESTED", "INCOMPLETE", "UNKNOWN"))
+    result["business_verdict_inferred"] = False
+    result["rows"] = []
+    truncated = len(payload.get("rows", [])) > 128
+    request_budget, ref_budget = 256, 1024
+    for row in _dict_rows(payload.get("rows"), 128):
+        entry = _selected(row, ("inventory_id", "version", "endpoint_id", "reference", "method", "path_template", "status", "reason"))
+        if entry.get("status") not in statuses:
+            entry.update(status="UNKNOWN", reason="UNRECOGNIZED_OBSERVATION_STATUS")
+        entry["requests"] = []
+        truncated = truncated or len(row.get("requests", [])) > request_budget
+        for request in _dict_rows(row.get("requests"), request_budget):
+            item = _selected(request, ("request_id", "case_id", "case_version", "method", "path", "http_status", "forwarded",
+                "completed", "ambiguous"))
+            path = item.get("path")
+            if isinstance(path, str) and ("?" in path or "#" in path or "://" in path):
+                item["path"] = "[path-withheld]"
+            truncated = truncated or len(request.get("trace_refs", [])) > ref_budget
+            item["trace_refs"] = [_selected(ref, ("event_id", "evidence_id", "kind", "seq"))
+                for ref in _dict_rows(request.get("trace_refs"), ref_budget)]
+            entry["requests"].append(item)
+            request_budget -= 1
+            ref_budget -= len(item["trace_refs"])
+        result["rows"].append(entry)
+    result["report_truncated"] = bool(truncated)
+    return result
+
+
+def _trace_link_summary(payload: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
+    _diagnostic_scope(payload, run)
+    result = _selected(payload, ("run_id", "project_id", "revision", "source_binding", "unknowns", "limitations",
+        "trace_truncated", "missing_case_ids"))
+    candidate_boundary = {"candidate_only": True, "coverage_confirmed": False, "backend_execution": "unknown"}
+    result.update(candidate_boundary)
+    result["links"] = [{**_selected(row, ("link_id", "event_id", "event_kind", "source_ref_id", "path", "symbol",
+        "start_line", "end_line", "line", "line_kind", "snippet_hash", "kind", "basis", "confidence", "limitations",
+        "evidence_ids", "case_id", "case_version", "step_id", "assertion_id", "seq", "request_id", "source_binding",
+        "related_case_ids", "runtime_observation_verified")), **candidate_boundary}
+        for row in _dict_rows(payload.get("links"), 128)]
+    # Actual request/response order is not proof of an incorrect repaint or
+    # backend function execution. Preserve the linked event IDs and caveat.
+    result["runtime_relations"] = []
+    for row in _dict_rows(payload.get("runtime_relations"), 128):
+        if row.get("kind") == "service_reported_span":
+            if row.get("basis") != "service_reported":
+                continue
+            item = _selected(row, ("relation_id", "kind", "basis", "case_id", "case_version", "request_id", "event_id",
+                "envelope_event_id", "request_event_id", "response_event_id", "request_seq", "response_seq", "span_event_seq",
+                "origin_step_id", "step_id", "response_active_step_id", "response_kind", "response_status", "span_id",
+                "parent_id", "name", "span_kind", "start_offset_ms", "end_offset_ms", "duration_ms", "status",
+                "service_truncated", "evidence_ids", "limitations"))
+            item.update(candidate_boundary, backend_execution="service_reported_not_independently_verified", source_ref_id=None)
+        else:
+            item = {**_selected(row, ("relation_id", "kind", "basis", "case_id", "case_version", "request_id",
+                "later_request_id", "request_event_id", "response_event_id", "later_request_event_id", "later_response_event_id",
+                "request_seq", "response_seq", "later_request_seq", "later_response_seq", "origin_step_id", "response_active_step_id",
+                "response_kind", "status", "method", "blocked_or_redirected", "following_failed_assertion_event_ids",
+                "evidence_ids", "limitations")), **candidate_boundary}
+        result["runtime_relations"].append(item)
+    if isinstance(payload.get("backend_observation"), dict):
+        backend = _selected(payload["backend_observation"], ("authorized", "enabled_case_ids", "received_request_count",
+            "reported_span_count", "linked_span_count", "missing_request_count", "invalid_request_count", "truncated"))
+        backend.update(basis="service_reported_only", coverage_confirmed=False, backend_execution="unknown")
+        result["backend_observation"] = backend
+    result["report_truncated"] = len(payload.get("links", [])) > 128 or len(payload.get("runtime_relations", [])) > 128
+    return result
+
+
 def _diagnostics(run: dict[str, Any]) -> dict[str, Any]:
-    """Read diagnostics independently from the verdict; never invoke Qwen."""
+    """Read diagnostics independently from the verdict; never invoke a model."""
     result: dict[str, Any] = {
-        "source": None, "impact": None, "analysis": [], "limitations": [],
+        "source": None, "impact": None, "analysis": [], "coverage": None,
+        "runtime_trace": None, "backend_trace": None, "api_coverage": None, "trace_links": None,
+        "agent_analysis": [], "limitations": [],
     }
     run_id = str(run["run_id"])
     if run.get("functional_status") not in _TERMINAL_COMPARABLE:
@@ -83,15 +253,65 @@ def _diagnostics(run: dict[str, Any]) -> dict[str, Any]:
         jobs = list_analysis(run_id)
         case_ids = {_case_id(case) for case in _dict_rows(run.get("cases"), 128)}
         for job in _dict_rows(jobs, 40):
-            if job.get("run_id") != run_id or (job.get("case_id") and job.get("case_id") not in case_ids):
+            if (job.get("run_id") != run_id or (job.get("case_id") and job.get("case_id") not in case_ids)
+                    or any(job.get(k) not in (None, run.get(k)) for k in ("project_id", "revision"))):
                 continue
             result["analysis"].append(_selected(job, ("job_id", "run_id", "case_id", "status", "facts",
                 "hypotheses", "suggestions", "source_ref_ids", "evidence_ids", "limitations",
-                "analysis_status", "created_at", "finished_at")))
+                "analysis_status", "created_at", "finished_at", "provider", "model", "task", "impacts", "expand_regression")))
         if not result["analysis"]:
-            result["limitations"].append("未记录此运行的本地 AI 建议（可能尚未请求或未启用）。")
+            result["limitations"].append("未记录此运行的AI 建议（可能尚未请求或未启用）。")
     except Exception:
         result["limitations"].append("独立 AI 结果暂不可用；报告未请求新的模型调用。")
+    try:
+        from .v2_knowledge import get_coverage
+        result["coverage"] = _coverage_summary(get_coverage(run["project_id"], run["revision"], run_id), run)
+    except Exception:
+        result["limitations"].append("需求覆盖暂不可用；不能据此宣称已验收全部需求。")
+    try:
+        from .v2_runs import get_trace
+        trace = get_trace(run_id)
+        result["runtime_trace"] = _trace_summary(trace, run)
+        try:
+            result["backend_trace"] = _backend_trace_summary(trace, run)
+        except Exception:
+            result["limitations"].append("服务自报 Span 暂不可用；不宣称后台执行或代码覆盖。")
+    except Exception:
+        result["limitations"].append("此运行的真实 Trace 暂不可用；不会伪造历史运行事件。")
+    try:
+        from .v2_api_coverage import get_api_coverage
+        result["api_coverage"] = _api_coverage_summary(get_api_coverage(run["project_id"], run["revision"], run_id), run)
+    except Exception:
+        result["limitations"].append("批准 API 观察覆盖暂不可用；不能据此宣称业务通过或接口已覆盖。")
+    try:
+        from .v2_source import get_trace_links
+        result["trace_links"] = _trace_link_summary(get_trace_links(run_id), run)
+    except Exception:
+        result["limitations"].append("Trace 与源码候选连接暂不可用；不推断实际执行了某行代码。")
+    try:
+        from .v2_agent_analysis import list_agent_analysis_readonly
+        case_ids = {_case_id(case) for case in _dict_rows(run.get("cases"), 128)}
+        for job in _dict_rows(list_agent_analysis_readonly(run_id), 40):
+            try:
+                _diagnostic_scope(job, run)
+            except ValueError:
+                continue
+            if job.get("case_id") and job.get("case_id") not in case_ids:
+                continue
+            item = _selected(job, ("job_id", "run_id", "project_id", "revision", "case_id",
+                "provider", "model", "task", "status", "facts", "hypotheses", "suggestions", "impacts", "source_ref_ids",
+                "evidence_ids", "limitations", "created_at", "finished_at", "expand_regression", "worker_model", "model_verified",
+                "worker_model_is_declaration", "agent_execution_confirmed", "worker_submission_received", "platform_model_calls",
+                "trace_status", "trace_evidence_ids"))
+            # Advice is historical. Advertise current trace verification
+            # separately instead of pretending an old citation is still valid.
+            refs = {eid for eid in item.get("trace_evidence_ids", []) if isinstance(eid, str)}
+            verified = set((result["runtime_trace"] or {}).get("evidence_ids", [])) & refs
+            item["verified_trace_evidence_ids"] = sorted(verified)
+            item["trace_evidence_status"] = ("not_referenced" if not refs else "verified" if refs == verified else "unverified")
+            result["agent_analysis"].append(item)
+    except Exception:
+        result["limitations"].append("独立 SOL Agent 建议暂不可用；报告不会领取或发送工单。")
     return result
 
 
@@ -201,6 +421,8 @@ def _appendices(report: dict[str, Any]) -> list[dict[str, str]]:
         {"title": "源码定位候选（推断，不是已证明根因）", "text": _json(diagnostic["source"], 1700)},
         {"title": "预测/真实变更影响及建议复测（不代表已经执行）", "text": _json(diagnostic["impact"], 1700)},
         {"title": "独立 AI 建议（不改变功能判定）", "text": _json(diagnostic["analysis"], 1700)},
+        *[{"title": title, "text": _json(diagnostic[key], 1700)} for key, title in _RUNTIME_SECTIONS
+            if diagnostic.get(key) is not None],
         {"title": "局限和证据说明", "text": _json(diagnostic["limitations"], 1700)},
     ]
 
@@ -213,7 +435,7 @@ def _compat_run(report: dict[str, Any]) -> dict[str, Any]:
                 {"title": "历史及当前证据结论", "text": (
                     f"历史保存结论：{report['saved_functional_status']}。"
                     f"本次报告（重新校核证据）：{report['report_functional_status']}。"
-                    "源码、影响及本地 AI 建议单独标记。")},
+                    "源码、影响及AI 建议单独标记。")},
                 *_appendices(report)]}
 
 
@@ -228,10 +450,11 @@ def _render_html(report: dict[str, Any]) -> str:
                     f"<td>{e(case['status'])}<small>历史：{e(case['saved_status'])}</small></td>"
                     f"<td><pre>{e(_json(case.get('expected')))}</pre></td>"
                     f"<td><pre>{e(_json(case.get('actual')))}</pre></td><td>{links}</td></tr>")
-    appendix = "".join(f"<h2>{e(title)}</h2><pre>{e(_json(report['diagnostics'][key]))}</pre>"
+    appendix = "".join(f"<h2>{e(title)}</h2><pre>{e(_json(report['diagnostics'].get(key)))}</pre>"
         for key, title in (("source", "源码定位候选（推断，不是已证明根因）"),
             ("impact", "变更影响与推荐复测（待执行）"), ("analysis", "独立 AI 建议（不作为功能裁判）"),
-            ("limitations", "局限与待确认事项")))
+            *_RUNTIME_SECTIONS, ("limitations", "局限与待确认事项"))
+        if key not in dict(_RUNTIME_SECTIONS) or report["diagnostics"].get(key) is not None)
     return f"""<!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ShipReady v2 · 验收报告</title>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
+import V2RuntimeTrace from './V2RuntimeTrace.vue'
 import { active, errorText, evidenceUrl, formatDate, query, read, short, showValue, statusLabel, targetLabel, tone, v2, v2Run } from './v2Api'
 import type { Advice, CaseVersion, Comparison, Impact, Observation, ProjectRevision, Run, SourceDetail, SourceRef, SourceResult } from './v2Api'
 const props=defineProps<{ run:Run; runs:Run[]; projectCases:CaseVersion[]; targetRevision?:ProjectRevision; busy:boolean; stream:string }>()
@@ -66,8 +67,13 @@ async function loadAdvisory(){
  const id=props.run.run_id, scope=++advisoryToken
  advisoryBusy.value=true;advisoryError.value=''
  try {
-  const items=await read<Advice[]>(v2+'/analysis'+query({project_id:props.run.project_id,run_id:id}))
-  if(scope===advisoryToken&&props.run.run_id===id)advisoryJobs.value=items
+  const q=query({project_id:props.run.project_id,run_id:id})
+  const [local,agent]=await Promise.allSettled([read<Advice[]>(v2+'/analysis'+q),read<Advice[]>(v2+'/analysis/agent/jobs'+q)])
+  if(scope===advisoryToken&&props.run.run_id===id){
+   advisoryJobs.value=[...(local.status==='fulfilled'?local.value:[]),...(agent.status==='fulfilled'?agent.value:[])].filter(j=>j.project_id===props.run.project_id&&j.run_id===id)
+   if(local.status==='rejected')advisoryError.value=errorText(local.reason)
+   else if(agent.status==='rejected')advisoryError.value='独立工单历史不可读：'+errorText(agent.reason)
+  }
  }catch(err){if(scope===advisoryToken)advisoryError.value=errorText(err)}
  finally{if(scope===advisoryToken)advisoryBusy.value=false}
 }
@@ -127,7 +133,7 @@ async function compare() {
    <p class="v2-muted v2-wrap">运行：{{run.run_id}} · {{formatDate(run.created_at)}} · 固定版本：{{run.revision}}</p>
    <p class="v2-muted">功能状态由真实浏览器及接口证据决定。模型分析独立、默认不调用；功能报告不等待 AI。 <span v-if="active(run.status)" class="badge">{{stream}}</span></p>
    <p v-if="run.recorded_status" class="v2-notice">历史状态：{{statusLabel(run.recorded_status)}}。部分证据无法核验，当前结论已重新评估。</p>
-   <div v-if="done" class="v2-row v2-actions"><a class="button button-quiet" :href="v2Run(run.run_id)+'/report.html'" target="_blank" rel="noopener">HTML 报告</a><a class="button button-quiet" :href="v2Run(run.run_id)+'/report.json'" download>JSON 报告</a><a class="button button-quiet" :href="v2Run(run.run_id)+'/report.pdf'" download>PDF 报告</a><a class="button button-quiet" :href="v2Run(run.run_id)+'/FIX_TASKS.md'" download>修复任务</a><button class="button button-quiet" @click="emit('analyze',run,pickedObservation?.case_id)">本地 AI 分析</button></div>
+   <div v-if="done" class="v2-row v2-actions"><a class="button button-quiet" :href="v2Run(run.run_id)+'/report.html'" target="_blank" rel="noopener">HTML 报告</a><a class="button button-quiet" :href="v2Run(run.run_id)+'/report.json'" download>JSON 报告</a><a class="button button-quiet" :href="v2Run(run.run_id)+'/report.pdf'" download>PDF 报告</a><a class="button button-quiet" :href="v2Run(run.run_id)+'/FIX_TASKS.md'" download>修复任务</a><button class="button button-quiet" @click="emit('analyze',run,pickedObservation?.case_id)">AI 分析</button></div>
   </header>
   <section class="v2-panel">
    <h3>用例及实测结论</h3>
@@ -160,6 +166,7 @@ async function compare() {
     </div>
    </div>
   </section>
+  <V2RuntimeTrace :key="run.run_id" :run="run"/>
   <section v-if="done" class="v2-panel" aria-label="源码定位与影响">
    <div class="v2-row v2-between"><h3>源码定位与关联影响</h3><button class="button button-quiet" :disabled="diagBusy" @click="diagnostics">{{diagBusy?'读取分析…':diag||impact?'刷新定位与影响':'加载定位与影响'}}</button></div>
    <p class="v2-muted">源码定位是候选，静态调用关系仅提示复测，不直接证明根因或其他功能失败。</p>
@@ -204,14 +211,14 @@ async function compare() {
     </div>
    </div>
   </section>
-  <section v-if="done" class="v2-panel" aria-label="已保存的本地 AI 建议">
+  <section v-if="done" class="v2-panel" aria-label="已保存的AI 建议">
    <div class="v2-row v2-between"><h3>本轮已保存的 AI 建议（独立于功能状态）</h3><button class="button button-quiet" :disabled="advisoryBusy" @click="loadAdvisory">刷新建议</button></div>
    <p class="v2-muted">此处仅读取已有任务，不会调用模型。建议、假设及实测事实分开记录。</p>
    <p v-if="advisoryError" class="v2-error" role="alert">{{advisoryError}}</p>
    <p v-else-if="!advisoryJobs.length" class="v2-muted">{{advisoryBusy?'正在读取已保存任务…':'当前运行尚无模型分析任务。'}}</p>
    <article v-for="job in advisoryJobs" :key="job.job_id" class="v2-subpanel">
     <div class="v2-row v2-between"><strong>{{job.task==='T3'?'失败诊断':job.task==='T4'?'代码修改建议':job.task==='T5'?'影响解释':job.task}}</strong><span class="badge" :data-tone="tone(job.status)">{{statusLabel(job.status)}}</span></div>
-    <small>任务 {{short(job.job_id)}} · 模型调用 {{job.calls}} 次</small>
+    <small>任务 {{short(job.job_id)}} · {{job.provider==='sol_agent'?'子智能体工单 · 平台未调用模型':'模型调用 '+job.calls+' 次'}}</small>
     <p v-for="(fact,index) in job.facts" :key="'f'+index">观察归纳：{{fact.text}}</p>
     <p v-for="(hyp,index) in job.hypotheses" :key="'h'+index">待验证原因：{{hyp.cause}}；{{hyp.verify}}</p>
     <div v-for="(item,index) in job.suggestions" :key="'s'+index"><p>建议（未写入）：{{item.change}}</p><button class="v2-link-button" @click="openRef(item.source_ref_id)">查看候选源码 {{short(item.source_ref_id)}}</button></div>

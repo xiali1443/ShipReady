@@ -14,7 +14,7 @@ export const write = <T>(url: string, data: unknown, method = 'POST', timeout = 
 })
 
 export type ProjectMode = 'source' | 'static' | 'service' | 'combined'
-export type Service = { base_url: string; path_prefix: string; allowed_methods: string[]; authorized: boolean }
+export type Service = { base_url: string; path_prefix: string; allowed_methods: string[]; authorized: boolean; backend_trace_authorized?:boolean }
 export interface ProjectRevision {
   project_id: string
   revision: string
@@ -64,6 +64,7 @@ export interface CaseDefinition {
   assertions: Assertion[]
   oracle_source: string | Record<string, unknown> | null
   cleanup?: string
+  trace_policy?: unknown
 }
 export interface CaseVersion extends CaseDefinition {
   case_id: string
@@ -135,16 +136,17 @@ export interface Comparison {
   status: string; counts: Record<string, number>
   cases: { case_id: string; title: string; classification: string; reason: string; baseline_status?: string; current_status?: string; baseline_observations: Observation[]; current_observations: Observation[] }[]
 }
-export interface Auth { project_id: string; authorized: boolean; allowed_fields: string[]; model: string; local_only: boolean }
+export interface Auth { sol_enabled?: boolean; sol_agent_enabled?:boolean; project_id: string; authorized: boolean; allowed_fields: string[]; model: string; local_only: boolean }
 export type AnalysisTask = 'T1' | 'T2' | 'T3' | 'T4' | 'T5'
 export interface AnalysisRequest {
+  provider?: "sol" | "local" | "sol_agent"; cloud_consent?: boolean; include_runtime_trace?:boolean
   project_id: string; revision: string; task: AnalysisTask; run_id?: string; case_id?: string
   requirements?: string; rules?: unknown[]; targets?: unknown[]; related_job_id?: string; preview_digest?: string
 }
-export interface AnalysisPreview { status: string; authorized: boolean; input: unknown; input_bytes: number; preview_digest: string; omissions: string[]; limitations: string[]; model: string }
+export interface AnalysisPreview { model_input?: unknown; status: string; authorized: boolean; input?: unknown; enabled?:boolean; cloud_consent?:boolean; wire_digest?:string; trace_status?:string; trace_summary?:unknown; input_bytes: number; preview_digest: string; omissions: string[]; limitations: string[]; model: string }
 export interface Advice {
   job_id: string; project_id: string; revision: string; task: AnalysisTask; run_id?: string; case_id?: string
-  status: string; phase: string; model: string; created_at?: string; calls: number; cached: boolean; duration_ms?: number | null
+  status: string; phase: string; model: string; created_at?: string; calls: number|null; cached: boolean; provider?:string; worker_submission_received?:boolean; model_verified?:boolean; platform_model_calls?:number; duration_ms?: number | null
   facts: { text?: string; evidence_ids: string[] }[]
   hypotheses: { cause: string; evidence_ids: string[]; source_ref_ids: string[]; verify?: string }[]
   suggestions: { source_ref_id: string; evidence_ids: string[]; change: string; before?: string | null; after?: string | null; side_effects: string[]; retest_case_ids: string[] }[]
@@ -154,7 +156,7 @@ export interface Advice {
 export const modes: Record<string, string> = { static: '静态页面', source: '仅源码', service: '本地服务', combined: '源码 + 服务' }
 export const statusLabel = (value?: string) => ({
   QUEUED: '排队中', RUNNING: '运行中', PASS: '通过', FAIL: '失败', BLOCKED: '受阻', PARTIAL: '部分通过', UNVERIFIED: '未验证', CANCELLED: '已取消', OBSERVED: '已观察',
-  DRAFT: '待人工批准', APPROVED: '已批准', RETIRED: '已停用', COMPLETE: '已完成', READY: '可提交', AUTHORIZATION_REQUIRED: '需授权',
+  DRAFT: '待人工批准', APPROVED: '已批准', RETIRED: '已停用', COMPLETE: '已完成', READY: '可提交', AUTHORIZATION_REQUIRED: '需授权', CONSENT_REQUIRED:'需本次云端同意', CLAIMED:'已被领取', EXPIRED:'已过期', NOT_TESTED:'未测试', UNKNOWN:'未知',
 } as Record<string,string>)[(value || '').toUpperCase()] || value || '—'
 export const active = (status?: string) => ['QUEUED', 'RUNNING'].includes((status || '').toUpperCase())
 export const tone = (status?: string) => active(status) ? 'active' : ['PASS','APPROVED','COMPLETE'].includes((status || '').toUpperCase()) ? 'pass' : status?.toUpperCase() === 'FAIL' ? 'fail' : ['BLOCKED','PARTIAL','UNVERIFIED','DRAFT'].includes((status || '').toUpperCase()) ? 'warn' : 'muted'

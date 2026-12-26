@@ -143,7 +143,7 @@ def exercise(base):
             assert page.evaluate("document.documentElement.scrollWidth === innerWidth"),page.evaluate("({scroll:document.documentElement.scrollWidth,width:innerWidth})")
             screenshot(page,"03-v2-mobile")
             page.set_viewport_size({"width":1440,"height":900})
-            page.get_by_role("button",name="本地 AI 分析",exact=True).click()
+            page.get_by_role("button",name="AI 分析",exact=True).click()
             expect(page.get_by_text("默认关闭",exact=True)).to_be_visible()
             expect(page.get_by_role("button",name="授权本项目")).to_be_disabled()
             page.get_by_role("button",name="预览将发送的输入").click()

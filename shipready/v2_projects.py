@@ -86,6 +86,7 @@ class ServiceInput(BaseModel):
     path_prefix: str = Field(default="/", min_length=1, max_length=300)
     allowed_methods: list[str] = Field(default_factory=lambda: ["GET", "HEAD"], min_length=1, max_length=7)
     authorized: bool
+    backend_trace_authorized: bool = False
 
 
 class ImportInput(BaseModel):
@@ -470,6 +471,7 @@ def _validate_service(service: ServiceInput | None) -> dict[str, Any] | None:
         "path_prefix": prefix.rstrip("/") or "/",
         "allowed_methods": methods,
         "authorized": True,
+        "backend_trace_authorized": service.backend_trace_authorized,
     }
 
 
@@ -550,7 +552,12 @@ def _snapshot_base() -> Path:
 def _metadata(row: sqlite3.Row | None) -> dict[str, Any]:
     if row is None:
         error(404, "REVISION_NOT_FOUND", "Project revision was not found")
-    return json.loads(row["metadata_json"])
+    metadata = json.loads(row["metadata_json"])
+    # Pre-upgrade immutable snapshots did not have this opt-in. Normalize the
+    # read view only; never migrate old service authorization into enabled.
+    if isinstance(metadata.get("service"), dict):
+        metadata["service"].setdefault("backend_trace_authorized", False)
+    return metadata
 
 
 def _lookup(db: sqlite3.Connection, project_id: str, revision: str) -> sqlite3.Row | None:

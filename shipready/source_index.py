@@ -26,7 +26,7 @@ MAX_SOURCE_BYTES = 2 * 1024 * 1024
 MAX_FILE_BYTES = 384 * 1024
 MAX_SYMBOLS = 1200
 MAX_CALLS = 6000
-PARSER_VERSION = "source-index-v2-20261226"
+PARSER_VERSION = "source-index-v3-runtime-20261226"
 _SOURCE_EXTS = {".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".html", ".htm", ".vue"}
 _JS_EXTS = {".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"}
 _CACHE: OrderedDict[tuple, "SourceIndex"] = OrderedDict()
@@ -75,6 +75,11 @@ class Symbol:
     dynamic: bool = False
     parent: str | None = None
     parse_quality: str = "static"
+    # Runtime cross-reference metadata remains separate from the original
+    # call graph and never represents execution coverage.
+    request_literals: list[dict] = field(default_factory=list)
+    request_dynamic: bool = False
+    dom_targets_raw: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -209,7 +214,7 @@ const fs = require('fs');
 const ts = require(process.argv[1]);
 const inputs = JSON.parse(fs.readFileSync(0, 'utf8'));
 const result = [];
-let remainingSymbols = 1200, remainingCalls = 6000, remainingNodes = 360000;
+let remainingSymbols = 1200, remainingCalls = 6000, remainingNodes = 360000, remainingRequests = 1200;
 for (const input of inputs) {
   const kind = input.ext === '.tsx' ? ts.ScriptKind.TSX : input.ext === '.jsx' ? ts.ScriptKind.JSX :
     input.ext === '.ts' ? ts.ScriptKind.TS : ts.ScriptKind.JS;
@@ -239,6 +244,49 @@ for (const input of inputs) {
     return null;
   };
   const literal = n => n && (ts.isStringLiteralLike(n)) ? n.text : null;
+  const methods = new Set(['GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS']);
+  // Only a literal absolute path, or a literal prefix ending before a dynamic
+  // query, is a static path. Dynamic path segments are never guessed.
+  const urlPath = n => {
+    let v=literal(n), queryDynamic=false;
+    if(v===null && n && ts.isTemplateExpression(n) && n.head.text.includes('?')) {v=n.head.text;queryDynamic=true;}
+    if(v===null && n && ts.isBinaryExpression(n) && n.operatorToken.kind===ts.SyntaxKind.PlusToken) {
+      let first=n;
+      while(ts.isBinaryExpression(first)&&first.operatorToken.kind===ts.SyntaxKind.PlusToken)first=first.left;
+      let head=literal(first);
+      if(head!==null&&head.includes('?')){v=head;queryDynamic=true;}
+    }
+    if(v===null||v.length>1000||!v.startsWith('/')||v.startsWith('//')||v.includes('\\'))return null;
+    const path=v.split(/[?#]/,1)[0];
+    return path&&path.length<=520?{path,query_dynamic:queryDynamic}:null;
+  };
+  const options = n => {
+    if(!n)return {method:'GET'};
+    if(!ts.isObjectLiteralExpression(n))return null;
+    let method='GET', seen=false;
+    for(const p of n.properties){
+      if(!ts.isPropertyAssignment(p)||(!ts.isIdentifier(p.name)&&!ts.isStringLiteralLike(p.name)))return null;
+      const name=p.name.text;
+      if(name==='method'){
+        if(seen)return null;seen=true;
+        const v=literal(p.initializer);
+        if(v===null||!methods.has(v.toUpperCase()))return null;
+        method=v.toUpperCase();
+      }
+    }
+    return {method};
+  };
+  const httpLiteral = n => {
+    if(!ts.isCallExpression(n))return null;
+    const fn=nameOf(n.expression)||'';
+    if(['fetch','window.fetch','globalThis.fetch'].includes(fn)){
+      const path=urlPath(n.arguments[0]), opt=options(n.arguments[1]);
+      return {recognized:true,record:path&&opt?{...path,...opt,client:'fetch',line:line(n.getStart(sf))}:null};
+    }
+    const m=fn.match(/^axios\.(get|head|post|put|patch|delete|options)$/);
+    if(m){const path=urlPath(n.arguments[0]);return {recognized:true,record:path?{...path,method:m[1].toUpperCase(),client:'axios',line:line(n.getStart(sf))}:null};}
+    return null;
+  };
   const target = n => {
     if (!n || !ts.isCallExpression(n)) return null;
     const fn=nameOf(n.expression)||'', v=literal(n.arguments[0]);
@@ -313,6 +361,11 @@ for (const input of inputs) {
         else warn('调用边预算超限');
       } else current.dynamic=true;
       pushTarget(current,target(n));
+      const http=httpLiteral(n);
+      if(http){
+        if(http.record && remainingRequests>0){remainingRequests--; (current.request_literals??=[]).push(http.record);}
+        else {current.request_dynamic=true;if(http.record)warn('静态请求字面量预算超限');}
+      }
     }
     if(ts.isIdentifier(n)||ts.isPropertyAccessExpression(n)) {
       const key=nameOf(n); if(key && aliases.has(key)) pushTarget(current,aliases.get(key));
@@ -443,7 +496,8 @@ def _make_symbol(project_id: str, revision: str, path: str, text: str, row: dict
     return Symbol(stable_id("src", project_id, revision, path, name, start, end, h), path, name, start, end, h, language,
                   str(row.get("local_name") or name), list(row.get("calls") or [])[:MAX_CALLS], set(row.get("targets") or []),
                   list(dict.fromkeys(row.get("exported") or [])), bool(row.get("dynamic")), row.get("parent"),
-                  str(row.get("parse_quality") or "static"))
+                  str(row.get("parse_quality") or "static"), list(row.get("request_literals") or [])[:120],
+                  bool(row.get("request_dynamic")), set(row.get("targets") or []))
 
 
 def build_source_index(root: Path, manifest: dict) -> SourceIndex:
@@ -551,6 +605,7 @@ def build_source_index(root: Path, manifest: dict) -> SourceIndex:
             matches = [s for s in symbols.values() if s.path in global_scripts and s.symbol == fn]
             if len(matches) == 1:
                 matches[0].targets.add(target)
+                matches[0].dom_targets_raw.add(target)
             elif matches:
                 warnings.append("HTML 事件处理符号绑定存在歧义：" + page)
 
