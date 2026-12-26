@@ -1,1 +1,1 @@
-依据 passages 的 id/text 拆分可验证行为；保留单位、边界、例外和适用条件；冲突列明段落 ID，不替用户决定。输出 {"rules":[{"passage_ids":["ID"],"condition":"...","action":"...","expected":"..."}],"conflicts":[{"passage_ids":["ID"],"detail":"..."}],"limitations":[]}。无依据时对应数组为空。
+只从 passages 提取可验证需求规则，保留条件、单位、边界、例外。每条引用段落ID；冲突引用双方ID，不替用户取舍。需求提取不是实测，无需运行日志。只返回 rules、conflicts、limitations；不能推断未给出的预期。

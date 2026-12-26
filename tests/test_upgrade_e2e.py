@@ -476,7 +476,7 @@ class UpgradeE2E(unittest.TestCase):
         run=self.run_revision(pid,b["revision"],[cid]); rid=run["run_id"]
         self.assertEqual(self.obs(run,cid)[0]["actual"],2125)
         self.assertEqual(run["functional_status"],"FAIL")
-        calls=[]
+        calls=[]; reply={"forge_long_case_id":False}
         class ModelStub(BaseHTTPRequestHandler):
             def do_POST(inner):
                 body=json.loads(inner.rfile.read(int(inner.headers["Content-Length"])))
@@ -490,7 +490,12 @@ class UpgradeE2E(unittest.TestCase):
                 else:
                     candidate=next((x for x in data["source_refs"] if x["symbol"]=="calculateTotal"),None)
                     if candidate and "sum + order.cents" in candidate.get("snippet", ""):
-                        output={"suggestions":[{"source_ref_id":candidate["ref_id"],"evidence_ids":[eid],"change":"按数量和单价累计","before":"sum + order.cents","after":"sum + order.units * order.cents","side_effects":[],"retest_case_ids":[cid]}],"limitations":[]}
+                        # The provider sees only its current request's short aliases.
+                        # It must not know the outer, real case ID. The negative
+                        # mode deliberately tries that forbidden real ID.
+                        wire_case=data["case_id"]
+                        assert wire_case in {x["case_id"] for x in data["related_cases"]}
+                        output={"suggestions":[{"source_ref_id":candidate["ref_id"],"evidence_ids":[eid],"change":"按数量和单价累计","before":"sum + order.cents","after":"sum + order.units * order.cents","side_effects":[],"retest_case_ids":[cid if reply["forge_long_case_id"] else wire_case]}],"limitations":[]}
                     else: output={"suggestions":[],"limitations":["候选片段不足"]}
                 out=json.dumps({"choices":[{"message":{"content":json.dumps(output,ensure_ascii=False)},"finish_reason":"stop"}]},ensure_ascii=False).encode()
                 inner.send_response(200); inner.send_header("Content-Type","application/json"); inner.send_header("Content-Length",str(len(out))); inner.end_headers(); inner.wfile.write(out)
@@ -512,6 +517,23 @@ class UpgradeE2E(unittest.TestCase):
             self.assertEqual(advice["suggestions"][0]["before"],"sum + order.cents",advice)
             self.assertEqual(advice["suggestions"][0]["after"],"sum + order.units * order.cents")
             self.assertEqual(len(calls),2)
+            self.assertEqual(advice["suggestions"][0]["retest_case_ids"],[cid])
+            self.assertNotEqual(calls[1]["case_id"],cid)
+            self.assertIn(calls[1]["case_id"],{x["case_id"] for x in calls[1]["related_cases"]})
+            self.assertNotIn(cid,json.dumps(calls,ensure_ascii=False))
+            self.assertTrue(set(advice["evidence_ids"]) <= set(self.obs(run,cid)[0]["evidence_ids"]))
+            # A fresh actual run is deliberately not cache-equivalent. A hostile
+            # provider returning the original long ID must be rejected, even
+            # though that ID would be valid after server-side restoration.
+            negative_run=self.run_revision(pid,b["revision"],[cid])
+            self.assertEqual(negative_run["functional_status"],"FAIL")
+            reply["forge_long_case_id"]=True
+            denied=self.wait_job(self.req("POST","/analysis",{**req,"run_id":negative_run["run_id"],"task":"T4"},status=202)["job_id"])
+            self.assertEqual(denied["status"],"blocked",denied)
+            self.assertFalse(denied["suggestions"],denied)
+            self.assertEqual(len(calls),3)
+            self.assertNotIn(cid,json.dumps(calls[2],ensure_ascii=False))
+            self.assertEqual(self.req("GET",f"/runs/{negative_run['run_id']}")["functional_status"],"FAIL")
         unchanged=self.req("GET",f"/runs/{rid}")
         self.assertEqual(unchanged["functional_status"],"FAIL")
         self.assertEqual(unchanged["observations"],run["observations"])

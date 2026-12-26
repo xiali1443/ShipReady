@@ -121,10 +121,53 @@ async def validate(out: Path):
                 await page.get_by_role("button",name="比较同一验收规则").click()
                 await expect(page.get_by_text("回归：2",exact=True)).to_be_visible(timeout=10000)
                 result("B evidence, source, impact and comparison",B=rb)
-                # Model remains disabled: preview is safe, the submit action needs authorization.
-                await page.get_by_role("button",name="本地 AI 分析",exact=True).click()
+                # Model remains disabled. Reproduce the prior Windows timing race
+                # using actual local HTTP, not a fabricated response: the initial
+                # authorization GET is held while the operator opens analysis.
+                auth_seen=asyncio.Event(); auth_release=asyncio.Event()
+                async def slow_authorization(route):
+                    if route.request.method=="GET":
+                        auth_seen.set()
+                        await auth_release.wait()
+                    await route.fallback()
+                await page.route("**/analysis-authorization",slow_authorization)
+                try:
+                    await page.get_by_role("button",name="本地 AI 分析",exact=True).click()
+                    await asyncio.wait_for(auth_seen.wait(),timeout=10)
+                    preview_button=page.locator("section.v2-subpanel").filter(has=page.get_by_role("heading",name="生成分析预览")).get_by_role("button").first
+                    await expect(preview_button).to_be_disabled(timeout=5000)
+                    assert not any(x["method"]=="POST" and x["path"]=="/api/v2/analysis/preview" for x in calls)
+                finally:
+                    auth_release.set()
+                await expect(page.get_by_role("button",name="预览将发送的输入")).to_be_enabled(timeout=10000)
+                await page.unroute("**/analysis-authorization",slow_authorization)
                 await expect(page.get_by_role("button",name="授权本项目",exact=True)).to_be_disabled()
                 await page.get_by_label("分析任务").select_option("T3")
+                await page.get_by_label("已证实失败的用例").select_option(index=1)
+                # Hold a genuine preview POST, change its case selection and let
+                # the request finish. The old result must not cross selection
+                # boundaries; a fresh preview must remain available.
+                post_seen=asyncio.Event(); post_release=asyncio.Event()
+                async def slow_preview(route):
+                    if route.request.method=="POST":
+                        post_seen.set()
+                        await post_release.wait()
+                    await route.fallback()
+                await page.route("**/api/v2/analysis/preview",slow_preview)
+                try:
+                    await page.get_by_role("button",name="预览将发送的输入").click()
+                    await asyncio.wait_for(post_seen.wait(),timeout=10)
+                    await page.get_by_label("已证实失败的用例").select_option(index=2)
+                    async with page.expect_response(lambda r:r.request.method=="POST" and r.url.endswith("/api/v2/analysis/preview")) as response:
+                        post_release.set()
+                    old_preview=await response.value
+                    assert old_preview.status==200,await old_preview.text()
+                    await expect(page.get_by_role("button",name="预览将发送的输入")).to_be_enabled(timeout=10000)
+                    await expect(page.get_by_role("heading",name="真实请求预览")).to_have_count(0)
+                finally:
+                    post_release.set()
+                await page.unroute("**/api/v2/analysis/preview",slow_preview)
+                result("authorization load and stale preview race")
                 await page.get_by_label("已证实失败的用例").select_option(index=1)
                 await page.get_by_role("button",name="预览将发送的输入").click()
                 await expect(page.get_by_role("heading",name="真实请求预览")).to_be_visible(timeout=10000)

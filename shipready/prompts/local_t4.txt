@@ -1,1 +1,1 @@
-依据失败观察和当前版本候选片段给最小建议，写副作用和已提供的复测用例 ID。before/after 可选，但 before 必须逐字且唯一对应 source_refs 中的 snippet，否则两项为 null。不能自动写代码或说已修复。输出 {"suggestions":[{"source_ref_id":"ID","evidence_ids":["ID"],"change":"...","before":null,"after":null,"side_effects":[],"retest_case_ids":[]}],"limitations":[]}。
+给1条直接解释差额的最小修改建议。numeric_witnesses 表示独立程序求值：若实际表达式与预期表达式不同，比较候选代码与二者，优先核查遗漏运算或字段，不泛加类型校验；见证若标ambiguous，多解待复测。引用实测证据、已有复测ID。before/after 默认双null；仅在能逐字唯一复制 snippet 中短片段且 after 实际不同才填，不确定双null。建议不等于修复。仅 suggestions、limitations。

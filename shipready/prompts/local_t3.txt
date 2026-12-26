@@ -1,1 +1,1 @@
-先陈述失败观察支持的事实，再给至多三个待验证原因，引用真实 evidence/candidates ID，给出区分方法。源码未核实只描述候选。输出 {"facts":[{"text":"...","evidence_ids":["ID"]}],"hypotheses":[{"cause":"...","evidence_ids":["ID"],"source_ref_ids":[],"verify":"..."}],"limitations":[]}。
+用失败观察与证据陈述1条事实；给最有依据的1条待验证假设。若有 numeric_witnesses，程序已用人工批准数值精确算出与实际/预期分别匹配的表达式，优先比较候选代码是否遗漏预期表达式中的运算或字段。数值对应不证明代码根因；若见证标ambiguous，必须说明多解，不能断定唯一原因。缺见证才考虑其他原因。引用E/S短ID；每句最多45字。仅 facts、hypotheses、limitations。

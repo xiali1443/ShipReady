@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 import hashlib
 import ipaddress
 import json
@@ -118,11 +119,79 @@ class LocalSettings:
     def cache_fields(self) -> dict:
         return {"endpoint": self.gateway.endpoint, "model": self.gateway.model,
                 "max_tokens": self.max_tokens, "timeout_s": self.gateway.timeout_s,
-                "temperature": 0, "context_limit": MAX_CONTEXT, "schema_version": 1}
+                "temperature": 0, "context_limit": MAX_CONTEXT, "schema_version": 4}
+
+
+# Outbound aliases are deterministic per request and per identifier domain.
+# Only identifier fields change, not requirements, expected values, snippets,
+# or any model-visible free text. Validate against BOTH alias and real inputs.
+_OUTPUT_DOMAINS = {
+    "evidence_ids": "evidence", "source_ref_ids": "sources", "source_ref_id": "sources",
+    "retest_case_ids": "cases", "case_ids": "cases", "feature_id": "features",
+    "path_ids": "paths", "target_id": "targets", "requirement_refs": "rules",
+    "oracle_source": "rules",
+}
+
+
+def compact_payload(task: str, source: dict) -> tuple[dict, dict[str, dict[str, str]]]:
+    data = deepcopy(source)
+    reverse: dict[str, dict[str, str]] = {}
+    forward: dict[str, dict[str, str]] = {}
+
+    def alias(domain: str, prefix: str, actual: str | None) -> str | None:
+        if actual is None:
+            return None
+        by_id = forward.setdefault(domain, {})
+        if actual not in by_id:
+            short = prefix + str(len(by_id) + 1)
+            by_id[actual] = short
+            reverse.setdefault(domain, {})[short] = actual
+        return by_id[actual]
+
+    def rows(domain, prefix, name, field):
+        for row in data.get(name, []):
+            row[field] = alias(domain, prefix, row[field])
+
+    def replace_list(row, key, domain):
+        if key in row:
+            row[key] = [forward.get(domain, {}).get(v, v) for v in row[key]]
+
+    if task == "T2":
+        rows("rules", "R", "rules", "rule_id")
+        rows("targets", "T", "targets", "target_id")
+    elif task in ("T3", "T4"):
+        rows("evidence", "E", "evidence", "id")
+        if data.get("case_id"):
+            data["case_id"] = alias("cases", "C", data["case_id"])
+        key = "candidates" if task == "T3" else "source_refs"
+        rows("sources", "S", key, "ref_id")
+        rows("cases", "C", "related_cases", "case_id")
+        for row in data.get("observations", []) + data.get(key, []) + data.get("diagnosis", []) + data.get("numeric_witnesses", []):
+            replace_list(row, "evidence_ids", "evidence")
+            replace_list(row, "source_ref_ids", "sources")
+    elif task == "T5":
+        rows("features", "F", "features", "feature_id")
+        rows("paths", "P", "verified_paths", "path_id")
+        rows("cases", "C", "cases", "case_id")
+        for row in data.get("features", []):
+            replace_list(row, "path_ids", "paths")
+            replace_list(row, "case_ids", "cases")
+    return data, reverse
+
+
+def restore_references(value, reverse: dict[str, dict[str, str]], field: str | None = None):
+    if isinstance(value, str) and field in _OUTPUT_DOMAINS:
+        return reverse.get(_OUTPUT_DOMAINS[field], {}).get(value, value)
+    if isinstance(value, list):
+        return [restore_references(v, reverse, field) for v in value]
+    if isinstance(value, dict):
+        return {k: restore_references(v, reverse, k) for k, v in value.items()}
+    return value
 
 
 def input_size(task: str, data: dict) -> int:
-    return len(prompt(task).encode("utf-8")) + len(canonical(data).encode("utf-8"))
+    compact, _ = compact_payload(task, data)
+    return len(prompt(task).encode("utf-8")) + len(canonical(compact).encode("utf-8"))
 
 
 def fits(task: str, data: dict, max_tokens: int = MAX_OUTPUT) -> bool:
@@ -242,6 +311,86 @@ class Impacts(Strict):
 SCHEMAS = {"T1": Rules, "T2": Drafts, "T3": Diagnosis, "T4": Suggestions, "T5": Impacts}
 
 
+def response_schema(task: str, reverse: dict[str, dict[str, str]], data: dict) -> dict:
+    """Grammar constrains keys, types and known alias values; server validation
+    still independently checks every reference and exact snippet match."""
+    schema = SCHEMAS[task].model_json_schema()
+    def visit(node):
+        if isinstance(node, dict):
+            props = node.get("properties", {})
+            for name, field in props.items():
+                domain = _OUTPUT_DOMAINS.get(name)
+                allowed = list(reverse.get(domain, {})) if domain else []
+                if domain is None:
+                    continue
+                if field.get("type") == "array":
+                    if allowed:
+                        field["items"] = {"type": "string", "enum": allowed}
+                    else:
+                        field["maxItems"] = 0
+                elif allowed:
+                    if "anyOf" in field:
+                        field["anyOf"] = [{"type":"string","enum":allowed},{"type":"null"}]
+                    else:
+                        field["enum"] = allowed
+            for value in node.values():
+                visit(value)
+        elif isinstance(node, list):
+            for value in node:
+                visit(value)
+    visit(schema)
+    if task == "T2":
+        # Constrain action/target/value together; JSON schema format alone
+        # cannot enforce a conditional field rule if all actions share a union.
+        targets = list(reverse.get("targets", {}))
+        def variant(tag_name, tag, target, value_name, value):
+            return {"type":"object","additionalProperties":False,
+                    "required":[tag_name,"target_id",value_name],
+                    "properties":{tag_name:{"type":"string","enum":[tag]},
+                                  "target_id":target,value_name:value}}
+        select = {"type":"string","enum":targets}
+        null = {"type":"null"}
+        string = {"type":"string"}
+        step_variants = []
+        for action in data.get("allowed_actions", []):
+            if action in ("open", "reload"):
+                step_variants.append(variant("action",action,null,"value",null))
+            elif action in ("click", "download", "read_table") and targets:
+                step_variants.append(variant("action",action,select,"value",null))
+            elif action in ("fill", "select") and targets:
+                step_variants.append(variant("action",action,select,"value",string))
+            elif action == "wait" and targets:
+                step_variants.append(variant("action",action,select,"value",{"anyOf":[string,null]}))
+        if step_variants:
+            schema["$defs"]["DraftStep"] = {"anyOf":step_variants}
+        assertion_variants = []
+        kinds_with_target={"text","text_contains","visible","row_count","money_cents","persisted_text","repeated_submission"}
+        for kind in data.get("allowed_assertions", []):
+            if kind in kinds_with_target and not targets:
+                continue
+            target = select if kind in kinds_with_target else null
+            if kind in ("row_count","money_cents","repeated_submission"):
+                expected={"type":"integer"}
+            elif kind in ("visible","no_overflow"):
+                expected={"type":"boolean"}
+            elif kind in ("text","text_contains","persisted_text"):
+                expected=string
+            elif kind=="csv_header":
+                expected={"type":"array","items":string,"minItems":1}
+            else:
+                continue
+            assertion_variants.append(variant("kind",kind,target,"expected",expected))
+        if assertion_variants:
+            schema["$defs"]["DraftAssertion"] = {"anyOf":assertion_variants}
+        schema["properties"]["drafts"]["maxItems"] = min(4, int(data.get("limit", 4)))
+    # Keep output concise without removing support or changing server schema.
+    props = schema["properties"]
+    for name, limit in {"facts":1,"hypotheses":1,"suggestions":1,"impacts":3,"questions":3,"limitations":3}.items():
+        if name in props:
+            props[name]["maxItems"] = limit
+    return schema
+
+
 def _ids(rows: list[dict], key: str) -> set[str]:
     return {row[key] for row in rows if isinstance(row, dict) and isinstance(row.get(key), str)}
 
@@ -341,6 +490,8 @@ def validate_output(task: str, data: dict, content: str) -> dict:
                 _refs(row["retest_case_ids"], cases)
                 before, after = row["before"], row["after"]
                 snippet = by_id[row["source_ref_id"]].get("snippet")
+                if before is not None and after is not None and before.strip() == after.strip():
+                    raise GatewayError("修改建议 before/after 未产生实际片段变更")
                 if (before is None) != (after is None) or (
                     before is not None and (not before or not snippet or snippet.count(before) != 1)
                 ):
@@ -379,11 +530,13 @@ async def request_local(settings: LocalSettings, task: str, data: dict, *, trans
         local = False
     if not local or g.model != MODEL or not fits(task, data, settings.max_tokens):
         raise GatewayError("模型配置或输入超出本地分析允许范围")
+    compact, reverse = compact_payload(task, data)
     payload = {
         "model": g.model,
         "messages": [{"role": "system", "content": prompt(task)},
-                     {"role": "user", "content": canonical(data)}],
-        "response_format": {"type": "json_object"},
+                     {"role": "user", "content": canonical(compact)}],
+        "response_format": {"type": "json_schema", "json_schema": {
+            "name": "shipready_" + task.lower(), "strict": True, "schema": response_schema(task, reverse, compact)}},
         "max_tokens": settings.max_tokens,
         "reasoning_effort": "none", "temperature": 0, "stream": False,
     }
@@ -420,7 +573,9 @@ async def request_local(settings: LocalSettings, task: str, data: dict, *, trans
             raise GatewayError("模型未返回完整 JSON")
     except (ValueError, TypeError, KeyError, IndexError, AttributeError):
         raise GatewayError("模型响应不符合 Chat Completions 结构") from None
-    output = validate_output(task, data, content)
+    aliased = validate_output(task, compact, content)
+    restored = restore_references(aliased, reverse)
+    output = validate_output(task, data, canonical(restored))
     usage = result.get("usage")
     def count(field):
         n = usage.get(field) if isinstance(usage, dict) else None

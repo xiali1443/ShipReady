@@ -36,10 +36,17 @@ class ModelValidation(unittest.IsolatedAsyncioTestCase):
             payload = json.loads(request.content)
             self.assertEqual(payload["model"], la.MODEL)
             self.assertFalse(payload["stream"])
-            self.assertEqual(payload["response_format"], {"type":"json_object"})
+            self.assertEqual(payload["response_format"]["type"], "json_schema")
+            self.assertTrue(payload["response_format"]["json_schema"]["strict"])
             self.assertEqual(payload["reasoning_effort"], "none")
-            self.assertEqual(json.loads(payload["messages"][1]["content"]), DATA)
-            return httpx.Response(200, json={"choices":[{"message":{"content":json.dumps(RESULT)},"finish_reason":"stop"}],
+            compact, aliases = la.compact_payload("T3", DATA)
+            self.assertEqual(json.loads(payload["messages"][1]["content"]), compact)
+            self.assertEqual(aliases["evidence"]["E1"], "e1")
+            self.assertEqual(aliases["sources"]["S1"], "s1")
+            response = {"facts":[{"text":"费用少计","evidence_ids":["E1"]}],
+                        "hypotheses":[{"cause":"可能遗漏数量","evidence_ids":["E1"],"source_ref_ids":["S1"],"verify":"核查数量运算"}],
+                        "limitations":[]}
+            return httpx.Response(200, json={"choices":[{"message":{"content":json.dumps(response)},"finish_reason":"stop"}],
                                             "usage":{"prompt_tokens":120,"completion_tokens":80}})
         with patch.dict(os.environ, ENV):
             result = await la.request_local(la.LocalSettings.configured(), "T3", DATA,
@@ -80,9 +87,35 @@ class ModelValidation(unittest.IsolatedAsyncioTestCase):
                     "before":"return qty * price","after":"return qty * price + fee",
                     "side_effects":[],"retest_case_ids":["case_1"]}
         self.assertIn("suggestions",la.validate_output("T4",data,json.dumps({"suggestions":[suggestion],"limitations":[]})))
+        suggestion["after"]=suggestion["before"]
+        with self.assertRaises(GatewayError):
+            la.validate_output("T4",data,json.dumps({"suggestions":[suggestion],"limitations":[]}))
+        suggestion["after"]=" \n" + suggestion["before"] + "\t "
+        with self.assertRaises(GatewayError):
+            la.validate_output("T4",data,json.dumps({"suggestions":[suggestion],"limitations":[]}))
         suggestion["before"]="not actual source"
         with self.assertRaises(GatewayError):
             la.validate_output("T4",data,json.dumps({"suggestions":[suggestion],"limitations":[]}))
+
+    def test_independent_numeric_witnesses_are_data_driven(self):
+        oracle = {"oracle_source":{"kind":"independent_inputs","source":"approved",
+                  "inputs":[{"factor":4,"rate":200,"email":"omit@example.test","token":123},
+                            {"factor":7,"rate":300,"token":456}]}}
+        rules = api._confirmed_rule(oracle)
+        rows = rules[0]["independent_numeric_inputs"]
+        self.assertEqual(rows,[{"factor":4,"rate":200},{"factor":7,"rate":300}])
+        evidence=[{"expected":2900,"actual":500,"evidence_ids":["e1"]}]
+        witnesses=api._numeric_witnesses(rules,evidence)
+        self.assertEqual(witnesses[0]["observed_expression"],"sum(rate)")
+        self.assertEqual(witnesses[0]["expected_expression"],"sum(factor * rate)")
+        self.assertEqual(api._numeric_witnesses(rules,[{"expected":2800,"actual":500,"evidence_ids":["e1"]}]),[])
+        data={"observations":evidence,"evidence":[{"id":"e1"}],"candidates":[],"numeric_witnesses":witnesses}
+        ambiguous=api._numeric_witnesses([{"independent_numeric_inputs":[{"factor":4,"alt":4,"rate":200},
+                                                                     {"factor":7,"alt":7,"rate":300}]}],evidence)
+        self.assertEqual(len(ambiguous),2)
+        self.assertTrue(all(w["ambiguous"] for w in ambiguous))
+        compact, _=la.compact_payload("T3",data)
+        self.assertEqual(compact["numeric_witnesses"][0]["evidence_ids"],["E1"])
 
     def test_redaction_and_budget(self):
         with patch.dict(os.environ,ENV):

@@ -23,7 +23,7 @@ router = APIRouter()
 _ACTIVE = ("queued", "running")
 _MAX_ACTIVE = 8
 _ALLOWED_FIELDS = [
-    "已选需求原文小段（脱敏）", "已确认需求规则和显式测试目标",
+    "已选需求原文小段（脱敏）", "已确认需求规则、少量独立数值预期输入（排除敏感字段及文本值）和显式测试目标",
     "已证实失败的预期/实际、步骤与证据标识（不含原图和原始响应）",
     "当前快照候选源码最小脱敏片段和已发现的关联路径",
 ]
@@ -286,8 +286,68 @@ def _confirmed_rule(case: dict) -> list[dict]:
         # Only provenance text, never raw independent input datasets.
         value = {key: la.redacted(oracle[key], 140) for key in
                  ("kind", "id", "source", "reference", "description", "text") if isinstance(oracle.get(key), str)}
+        # A small independently-approved numeric oracle is not a raw service
+        # response or log. Keep only bounded numeric inputs, and omit all text
+        # values and names suggesting credentials or personal information.
+        rows = oracle.get("inputs")
+        if oracle.get("kind") == "independent_inputs" and isinstance(rows, list) and 0 < len(rows) <= 8:
+            cleaned = []
+            for row in rows:
+                if not isinstance(row, dict) or not 0 < len(row) <= 8:
+                    cleaned = []
+                    break
+                numeric = {k: v for k, v in row.items()
+                           if isinstance(k, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,39}", k)
+                           and not re.search(r"(?i)password|secret|token|cookie|credential|phone|email|address|(?:^|_)id(?:_|$)|key", k)
+                           and type(v) in (int, float) and abs(v) <= 10**9}
+                if not numeric:
+                    cleaned = []
+                    break
+                cleaned.append(numeric)
+            if cleaned:
+                value["independent_numeric_inputs"] = cleaned
         return [value] if value else []
     return []
+
+
+def _numeric_witnesses(confirmed_rules: list[dict], observations: list[dict]) -> list[dict]:
+    """Bounded, deterministic arithmetic comparisons of approved oracle data.
+
+    Matching values are mathematical correspondences, not proof of which
+    expression the program executed. No source code is evaluated.
+    """
+    from decimal import Decimal
+    from itertools import combinations
+    result = []
+    for rule in confirmed_rules:
+        rows = rule.get("independent_numeric_inputs", [])
+        if not rows:
+            continue
+        fields = sorted(set.intersection(*(set(row) for row in rows)))[:8]
+        if not fields:
+            continue
+        sums = {k: sum((Decimal(str(row[k])) for row in rows), Decimal(0)) for k in fields}
+        products = {(i,j): sum((Decimal(str(row[i])) * Decimal(str(row[j])) for row in rows), Decimal(0))
+                    for i,j in combinations(fields,2)}
+        for obs in observations:
+            actual, expected = obs.get("actual"), obs.get("expected")
+            if type(actual) not in (int,float) or type(expected) not in (int,float) or actual==expected:
+                continue
+            for field,total in sums.items():
+                if total != Decimal(str(actual)):
+                    continue
+                for pair,product in products.items():
+                    if field not in pair or product != Decimal(str(expected)):
+                        continue
+                    result.append({"observed_expression":f"sum({field})", "observed_value":actual,
+                        "expected_expression":f"sum({pair[0]} * {pair[1]})", "expected_value":expected,
+                        "evidence_ids":obs["evidence_ids"], "basis":"approved_numeric_inputs_exact_match_not_root_cause"})
+    # Multiple supported arithmetic relationships remain ambiguous. Never
+    # promote an arbitrary first match into a uniquely determined cause.
+    if len(result) > 1:
+        for row in result:
+            row["ambiguous"] = True
+    return result[:2]
 
 
 def _get_failure(req: AnalysisRequest, omissions: list[str]) -> tuple[dict, str, list[dict], list[dict]]:
@@ -425,12 +485,12 @@ def _build(req: AnalysisRequest) -> tuple[dict, str | None, list[str], dict]:
         binding, refs = _candidate_rows(req, case_id, evidence, omissions)
         payload = {"case_id": case_id, "source_binding": binding,
                     "requirement_refs": _requirement_refs(case),
-                   "observations": observations, "evidence": evidence}
+                    "observations": observations, "evidence": evidence, "confirmed_rules": _confirmed_rule(case)}
+        payload["numeric_witnesses"] = _numeric_witnesses(payload["confirmed_rules"], observations)
         if req.task == "T3":
             payload["candidates"] = refs
         else:
             payload["source_refs"] = refs
-            payload["confirmed_rules"] = _confirmed_rule(case)
             from .v2_source import get_impact
             impact = get_impact(req.run_id)
             related_versions = dict(impact.get("recommended_case_versions", {}))
@@ -529,6 +589,8 @@ def _budget(task: str, data: dict, omissions: list[str]) -> None:
             row["evidence_ids"] = [x for x in row["evidence_ids"] if x in allowed]
         for ref in data[ref_key]:
             ref["evidence_ids"] = [x for x in ref["evidence_ids"] if x in allowed]
+        data["numeric_witnesses"] = [row for row in data.get("numeric_witnesses",[])
+                                     if set(row["evidence_ids"]) <= allowed]
         if data.get("diagnosis"):
             refs = {r["ref_id"] for r in data[ref_key]}
             data["diagnosis"] = [h for h in data["diagnosis"] if set(h["evidence_ids"]) <= allowed
@@ -577,9 +639,10 @@ def preview(req: AnalysisRequest):
     allowed = _authorized(req.project_id)
     status = ("blocked" if not fitted or settings is None else
               "ready" if allowed else "authorization_required")
+    model_input, aliases = la.compact_payload(req.task, data)
     return {"project_id": req.project_id, "revision": req.revision, "task": req.task,
             "run_id": req.run_id, "case_id": case_id, "authorized": allowed, "status": status,
-            "input": data, "input_bytes": la.input_size(req.task, data), "preview_digest": input_digest,
+            "input": data, "model_input": model_input, "reference_aliases": aliases, "input_bytes": la.input_size(req.task, data), "preview_digest": input_digest,
             "omissions": omissions, "model": la.MODEL, "local_only": True,
             "limitations": ([] if fitted else ["必要资料超出本地上下文预算。"]) +
                            ([] if settings else ["本地模型未启用或配置不符合回环千问要求。"])}
