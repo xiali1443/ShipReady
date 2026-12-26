@@ -1,0 +1,89 @@
+{
+  "requirements": {
+    "R1": {
+      "inputs": [
+        {
+          "units": 3,
+          "unit_cents": 1250
+        },
+        {
+          "units": 2,
+          "unit_cents": 875
+        }
+      ],
+      "expected_cents": 5500
+    },
+    "R2": {
+      "new_order": {
+        "id": "QA-Z003",
+        "name": "合成新增",
+        "units": 1,
+        "unit_cents": 250
+      },
+      "expected_row_count_after_reload": 3,
+      "duplicate_message": "编号已存在"
+    },
+    "R3": {
+      "header": [
+        "Reference",
+        "Item",
+        "Units",
+        "Unit Price"
+      ],
+      "rows": [
+        [
+          "SR-A001",
+          "蓝色记号笔",
+          "3",
+          "12.50"
+        ],
+        [
+          "SR-A002",
+          "A5 记事本",
+          "2",
+          "8.75"
+        ]
+      ]
+    }
+  },
+  "expectations": {
+    "A": {
+      "dashboard_cents": 5500,
+      "preview_cents": 5500,
+      "R1": "PASS",
+      "R2": "PASS",
+      "R3": "PASS"
+    },
+    "B": {
+      "dashboard_cents": 2125,
+      "preview_cents": 2125,
+      "R1": "FAIL",
+      "R2": "PASS",
+      "R3": "PASS"
+    },
+    "C": {
+      "dashboard_cents": 5500,
+      "preview_cents": 5500,
+      "R1": "PASS",
+      "R2": "PASS",
+      "R3": "PASS"
+    }
+  },
+  "comparison": {
+    "A_to_B": "REGRESSION",
+    "B_to_C": "FIXED"
+  },
+  "faulty_source": {
+    "version": "B",
+    "path": "src/math.js",
+    "symbol": "calculateTotal"
+  },
+  "affected": {
+    "direct": "renderDashboard",
+    "indirect": [
+      "previewAmount",
+      "renderPreview"
+    ],
+    "not_proven_affected": "exportRows"
+  }
+}

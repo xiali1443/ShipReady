@@ -6,6 +6,7 @@ import ipaddress
 import json
 import os
 import re
+import weakref
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -207,7 +208,7 @@ def _decode(body: bytes, failed: set[str], attempts: int) -> TriageResult:
     return TriageResult(tuple(issues), attempts, token("prompt_tokens"), token("completion_tokens"))
 
 
-async def request_triage(
+async def _request_triage_unlocked(
     settings: GatewaySettings, cases: list[dict], *, transport: httpx.AsyncBaseTransport | None = None
 ) -> TriageResult:
     """Call the configured provider with a fixed shape and a per-run attempt budget."""
@@ -225,6 +226,12 @@ async def request_triage(
         settings.token_field: settings.max_tokens,
         "stream": False,
     }
+    # Local Ollama Qwen: disable lengthy reasoning for bounded JSON classification.
+    # Restrict to the explicitly configured loopback model; other providers are not changed.
+    if (settings.endpoint == "http://127.0.0.1:11434/v1/chat/completions"
+            and settings.model == "qwen3.5:9b-q4_K_M"):
+        payload["reasoning_effort"] = "none"
+        payload["temperature"] = 0
     attempts = min(settings.max_retries + 1, settings.call_budget)
     async with httpx.AsyncClient(
         timeout=httpx.Timeout(settings.timeout_s),
@@ -262,3 +269,23 @@ async def request_triage(
             if retry:
                 await asyncio.sleep(0.25 * 2 ** (attempt - 1))
     raise GatewayError("Model call budget exhausted")
+
+# The local analysis worker and old fixture gateway share one provider slot.
+# A different event loop (e.g. isolated tests) has a different lock.
+_MODEL_LOCKS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def model_call_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _MODEL_LOCKS.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _MODEL_LOCKS[loop] = lock
+    return lock
+
+
+async def request_triage(
+    settings: GatewaySettings, cases: list[dict], *, transport: httpx.AsyncBaseTransport | None = None
+) -> TriageResult:
+    async with model_call_lock():
+        return await _request_triage_unlocked(settings, cases, transport=transport)

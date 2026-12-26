@@ -1,5 +1,7 @@
 # ShipReady · HTTP API
 
+本页保留原 /api 接口说明。多文件项目、版本化用例、独立分析与导出使用新增 /api/v2，详见 [v2 接口契约](upgrade/contracts.md) 和 [合成 JSON 请求](upgrade/contract-samples.json)。旧接口和历史记录不迁移、不删除。
+
 Default: `http://127.0.0.1:7860`. Interactive OpenAPI: `/docs`; spec:
 `/openapi.json`. Browser submissions from a non-loopback origin are rejected.
 Run locally, not as a public multi-tenant service.

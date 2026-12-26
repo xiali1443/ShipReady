@@ -1,0 +1,1 @@
+先陈述失败观察支持的事实，再给至多三个待验证原因，引用真实 evidence/candidates ID，给出区分方法。源码未核实只描述候选。输出 {"facts":[{"text":"...","evidence_ids":["ID"]}],"hypotheses":[{"cause":"...","evidence_ids":["ID"],"source_ref_ids":[],"verify":"..."}],"limitations":[]}。

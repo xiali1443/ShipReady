@@ -1,5 +1,7 @@
 # ShipReady · Architecture
 
+v2 是增量领域模块，新增 projects/cases/runs/source/analysis/reports 路由，独立 SQLite sidecar 保存项目版本、用例、运行与本机分析任务；历史 v1 数据库保持不变。源码定位是只读索引与有限依赖路径，分析与浏览器工作队列相互独立。详见 [v2 契约](upgrade/contracts.md)。
+
 ShipReady verifies **functional** requirements against bundled synthetic fixtures
 and explicitly registered, self-contained offline HTML. The workbench distinguishes
 real browser evidence from optional model annotations.

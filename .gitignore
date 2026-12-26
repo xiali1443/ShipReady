@@ -17,3 +17,9 @@ frontend/*.tsbuildinfo
 .DS_Store
 
 .shipready_deps/
+
+# Local upgrade/migration material, never publish
+_SNAPSHOT_MANIFEST.json
+docs/upgrade/.backup/
+qa/upgrade/baseline/
+qa/upgrade/results/

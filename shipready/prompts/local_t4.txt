@@ -1,0 +1,1 @@
+依据失败观察和当前版本候选片段给最小建议，写副作用和已提供的复测用例 ID。before/after 可选，但 before 必须逐字且唯一对应 source_refs 中的 snippet，否则两项为 null。不能自动写代码或说已修复。输出 {"suggestions":[{"source_ref_id":"ID","evidence_ids":["ID"],"change":"...","before":null,"after":null,"side_effects":[],"retest_case_ids":[]}],"limitations":[]}。

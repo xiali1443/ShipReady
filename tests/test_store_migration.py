@@ -2,6 +2,7 @@
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from shipready.db import RunStore
@@ -28,7 +29,7 @@ class StoreMigration(unittest.TestCase):
     def test_upgrade_keeps_snapshots_and_event_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             filepath = Path(directory) / "runs.sqlite3"
-            with sqlite3.connect(filepath) as con:
+            with closing(sqlite3.connect(filepath)) as con, con:
                 con.executescript(V1)
             store = RunStore(filepath)
             before = store.get("seed")
@@ -38,7 +39,7 @@ class StoreMigration(unittest.TestCase):
             self.assertEqual(store.get("seed"), before)
             store.create("project-run", "project:" + "a" * 32, "mock")
             self.assertEqual(store.get("project-run")["events"][0]["seq"], 12)
-            with sqlite3.connect(filepath) as con:
+            with closing(sqlite3.connect(filepath)) as con, con:
                 self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 2)
                 self.assertFalse(con.execute("PRAGMA foreign_key_check").fetchall())
 
@@ -56,9 +57,9 @@ class StoreMigration(unittest.TestCase):
     def test_newer_schema_is_not_modified(self):
         with tempfile.TemporaryDirectory() as directory:
             filepath = Path(directory) / "runs.sqlite3"
-            with sqlite3.connect(filepath) as con:
+            with closing(sqlite3.connect(filepath)) as con, con:
                 con.execute("PRAGMA user_version = 9")
             with self.assertRaisesRegex(RuntimeError, "newer"):
                 RunStore(filepath).initialize()
-            with sqlite3.connect(filepath) as con:
+            with closing(sqlite3.connect(filepath)) as con, con:
                 self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 9)

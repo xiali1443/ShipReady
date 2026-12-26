@@ -76,6 +76,7 @@ def exercise(base: str) -> None:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
             executable_path=chromium,
+            chromium_sandbox=True,
             args=["--disable-dev-shm-usage"],
         )
         page = browser.new_page(viewport={"width": 1440, "height": 960})

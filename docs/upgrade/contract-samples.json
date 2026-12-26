@@ -1,0 +1,84 @@
+{
+  "说明": "这是接口契约用的合成示例。所有项目、版本、用例和运行 ID 必须替换为服务实际签发的 ID。目录/ZIP 二选一，默认零模型调用。",
+  "POST /api/v2/projects/import": {
+    "name": "合成订单",
+    "mode": "static",
+    "entry": "index.html",
+    "files": [
+      {
+        "path": "index.html",
+        "content": "<!doctype html><main data-testid='total'>8.00</main><script type='module' src='./ui.js'></script>"
+      },
+      {
+        "path": "ui.js",
+        "content": "document.querySelector('[data-testid=total]').dataset.ready='true';"
+      }
+    ]
+  },
+  "POST /api/v2/cases": {
+    "project_id": "project_REPLACE",
+    "title": "显示独立合计",
+    "requirement_refs": [
+      {
+        "id": "R1",
+        "source": "operator requirement",
+        "text": "按数量乘单价求和"
+      }
+    ],
+    "preconditions": [
+      "两条合成订单 2 × 1.00、3 × 2.00"
+    ],
+    "steps": [
+      {
+        "step_id": "open",
+        "action": "open"
+      }
+    ],
+    "assertions": [
+      {
+        "assertion_id": "sum",
+        "kind": "money_cents",
+        "target": {
+          "test_id": "total"
+        },
+        "step_id": "open",
+        "expected": 800
+      }
+    ],
+    "oracle_source": {
+      "kind": "independent_calculation",
+      "source": "2 × 100 + 3 × 200 = 800 cents"
+    }
+  },
+  "POST /api/v2/cases/{case_id}/approve": {
+    "case_version": 1
+  },
+  "POST /api/v2/runs": {
+    "project_id": "project_REPLACE",
+    "revision": "revision_REPLACE",
+    "case_ids": [
+      "case_REPLACE"
+    ],
+    "case_versions": {
+      "case_REPLACE": 1
+    }
+  },
+  "POST /api/v2/projects/{project_id}/revisions": {
+    "mode": "static",
+    "entry": "index.html",
+    "parent_revision": "revision_REPLACE",
+    "files": [
+      {
+        "path": "index.html",
+        "content": "<!doctype html><main data-testid='total'>8.00</main>"
+      }
+    ]
+  },
+  "POST /api/v2/analysis/preview": {
+    "project_id": "project_REPLACE",
+    "revision": "revision_REPLACE",
+    "task": "T3",
+    "run_id": "run_REPLACE",
+    "case_id": "case_REPLACE"
+  }
+}

@@ -166,7 +166,9 @@ def report_pdf(run: Mapping[str, Any]) -> bytes:
     add(f"Run: {ident}")
     add(f"Fixture: {fixture}    |    Verdict: {state}    |    Model mode: {mode}")
     add(f"Created: {started}", "detail")
-    if mode == "mock":
+    if run.get("report_version") == 2:
+        add("功能执行不调用模型；本地 AI 建议单独列出，不作为功能裁判。", "detail")
+    elif mode == "mock":
         add("Model output is from a mock; browser observations are separate.", "detail")
     story.append(Spacer(1, 9))
     add("Case results", "section")
@@ -193,6 +195,12 @@ def report_pdf(run: Mapping[str, Any]) -> bytes:
                 stamp = _one_line(event.get("ts"), 64) or "(time not recorded)"
                 event_type = _one_line(event.get("type"), 70) or "event"
                 add(f"{stamp}   {event_type}: {_one_line(event.get('message'), 760)}", "detail")
+
+    if run.get("report_version") == 2:
+        for section in _records(run.get("v2_appendix"), 16):
+            story.append(Spacer(1, 10))
+            add(section.get("title", "补充资料"), "section")
+            add(section.get("text", ""))
 
     def frame(canvas: Any, _doc: Any) -> None:
         width, height = A4

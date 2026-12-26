@@ -1,5 +1,7 @@
 # 启动、升级与恢复
 
+升级前停止服务并备份整个 SHIPREADY_DATA_DIR；v2 新增 upgrade.sqlite3、v2_projects/、v2-evidence/，原 runs.sqlite3、projects/ 和 evidence/ 不改。回退旧源码时不会显示 v2 记录；不要删除这些文件。完整恢复步骤见 [多文件工作区指南](upgrade/USER.md#本地数据与恢复)。容器如未包含 Node 和前端可信 TypeScript 解析器，源码索引会明确标记 JS/TS 解析覆盖缺失，不能声称完整支持。
+
 ShipReady 是本机单用户工作台。GitHub Release 提供源码和启动脚本，不会创建公网网站。它没有公网所需的登录、用户隔离和用量限制，不要将工作台直接对外开放。
 
 ## 启动和停止

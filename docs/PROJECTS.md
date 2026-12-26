@@ -1,5 +1,7 @@
 # 验收本地单页项目
 
+以下是保留的原单页 HTML 流程。目录或 ZIP、多资源快照、只读源码及已授权的本地服务请看 [新增多文件工作区指南](upgrade/USER.md)。
+
 ShipReady 可以验收你自己的**单个、自包含的 HTML 文件**。例如，把静态小工具的 CSS 和 JS 都内联到 `index.html`，再给想检查的元素加上 `data-testid="…"`。不接入大模型也能实际点击、刷新、读页面文字和取截图。
 
 ![自有离线项目验收：保存后刷新，记录仍存在](images/registered-project.png)

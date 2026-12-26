@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import importlib
+import importlib.util
+import inspect
 import json
 import logging
 import mimetypes
@@ -20,13 +23,16 @@ from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__
 from .data_lock import hold_data_directory
 from .db import ACTIVE, TERMINAL, RunStore
+from .v2_common import request_scope
 from .projects import (
     AddProjectRevision, CreateProject, MAX_PAYLOAD_BYTES, REVISION,
     ProjectLimitError, ProjectRevisionConflict, ProjectSnapshotError, ProjectStore, ProjectWriteError,
@@ -36,6 +42,16 @@ LOGGER = logging.getLogger("shipready.api")
 REPO = Path(__file__).resolve().parent.parent
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 FIXTURES = ("good", "faulty")
+# Each v2 domain owns its router and database tables. Legacy routes and storage
+# remain untouched. These imports are resolved at application construction.
+V2_MODULES = ("v2_projects", "v2_cases", "v2_runs", "v2_source", "v2_analysis", "v2_reports")
+V2_PREREQUISITES = {
+    "v2_cases": ("v2_projects",),
+    "v2_runs": ("v2_projects", "v2_cases", "v2_execution"),
+    "v2_source": ("v2_projects", "v2_cases", "v2_runs", "source_index", "impact"),
+    "v2_analysis": ("local_analysis", "v2_projects", "v2_cases", "v2_runs", "v2_source"),
+    "v2_reports": ("v2_runs",),
+}
 MAX_ACTIVE = 8
 MAX_EVENTS = 300
 MAX_CASES = 64
@@ -63,6 +79,132 @@ class NewRun(BaseModel):
     model_config = ConfigDict(extra="forbid")
     fixture: Literal["good", "faulty"]
     model_mode: Literal["mock", "live"] = "mock"
+
+
+def _is_v2(path: str) -> bool:
+    return path == "/api/v2" or path.startswith("/api/v2/")
+
+
+def _v2_error(request: Request, status: int, code: str, detail: str, *, field: str | None = None,
+              headers: dict[str, str] | None = None) -> JSONResponse:
+    payload = {"code": code, "detail": detail, "request_id": getattr(request.state, "request_id", uuid4().hex)}
+    if field is not None:
+        payload["field"] = field
+    response = JSONResponse(payload, status_code=status, headers=headers)
+    response.headers.setdefault("Cache-Control", "no-store")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Request-ID", payload["request_id"])
+    return response
+
+
+class _V2BoundedJsonMiddleware:
+    """Bound ordinary v2 JSON requests before FastAPI parses their bodies.
+
+    Import/revision uploads use the importer's separately bounded streaming
+    reader (96 MiB). Other routes use small finite JSON only; case batch import
+    is larger, but still finite. Legacy API behavior is not changed.
+    """
+    def __init__(self, app: Any):
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        path = str(scope.get("path", "")).rstrip("/")
+        if (scope.get("type") != "http" or not _is_v2(path)
+                or scope.get("method") not in {"POST", "PUT", "PATCH"}
+                or path == "/api/v2/projects/import"
+                or re.fullmatch(r"/api/v2/projects/[^/]+/revisions", path)):
+            await self.app(scope, receive, send)
+            return
+        limit = 28 * 1024 * 1024 if path == "/api/v2/cases/import" else 2 * 1024 * 1024
+        request = Request(scope)
+        async def reject(status: int, code: str, detail: str) -> None:
+            await _v2_error(request, status, code, detail)(scope, receive, send)
+
+        declared = request.headers.get("content-length")
+        if declared is not None:
+            try:
+                size = int(declared)
+                if size < 0:
+                    raise ValueError
+            except ValueError:
+                await reject(400, "INVALID_CONTENT_LENGTH", "请求大小声明无效。")
+                return
+            if size > limit:
+                await reject(413, "BODY_TOO_LARGE", "请求超过此接口允许大小。")
+                return
+        body = bytearray()
+        try:
+            async with asyncio.timeout(15):
+                while True:
+                    chunk = await receive()
+                    if chunk["type"] == "http.disconnect":
+                        return
+                    if chunk["type"] != "http.request":
+                        await reject(400, "INVALID_REQUEST", "请求无法读取。")
+                        return
+                    incoming = chunk.get("body", b"")
+                    if len(body) + len(incoming) > limit:
+                        await reject(413, "BODY_TOO_LARGE", "请求超过此接口允许大小。")
+                        return
+                    body.extend(incoming)
+                    if not chunk.get("more_body", False):
+                        break
+        except TimeoutError:
+            await reject(408, "BODY_TIMEOUT", "请求体接收超时。")
+            return
+        if body:
+            if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+                await reject(415, "UNSUPPORTED_CONTENT_TYPE", "接口仅接受 JSON。")
+                return
+            def unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+                data = {}
+                for key, val in pairs:
+                    if key in data:
+                        raise ValueError
+                    data[key] = val
+                return data
+            def nonfinite(_value: str) -> Any:
+                raise ValueError
+            try:
+                json.loads(body.decode("utf-8"), object_pairs_hook=unique_pairs, parse_constant=nonfinite)
+            except (UnicodeError, ValueError, RecursionError):
+                await reject(422, "INVALID_JSON", "请求必须是有效 JSON，不能包含重复字段或非有限数字。")
+                return
+        replayed = False
+        async def replay() -> Any:
+            nonlocal replayed
+            if not replayed:
+                replayed = True
+                return {"type": "http.request", "body": bytes(body), "more_body": False}
+            return await receive()
+        await self.app(scope, replay, send)
+
+
+def _v2_components() -> list[Any]:
+    components = []
+    for name in V2_MODULES:
+        module_name = f"{__package__}.{name}"
+        # A partially copied installation must not falsely claim full v2
+        # readiness or break the established v1 endpoints merely because an
+        # additive domain file has not arrived. Coding/import errors in present
+        # modules are still surfaced instead of silently ignored.
+        required = (name, *V2_PREREQUISITES.get(name, ()))
+        missing = [part for part in required if importlib.util.find_spec(f"{__package__}.{part}") is None]
+        if missing:
+            LOGGER.warning("V2 component %s is not installed (%s)", name, ", ".join(missing))
+            continue
+        components.append(importlib.import_module(module_name))
+    return components
+
+
+async def _v2_hooks(components: list[Any], names: tuple[str, ...]) -> None:
+    for component in components:
+        for name in names:
+            hook = getattr(component, name, None)
+            if hook is not None:
+                result = hook()
+                if inspect.isawaitable(result):
+                    await result
 
 
 def _live_configured() -> bool:
@@ -485,6 +627,7 @@ def create_app(
 ) -> FastAPI:
     verify = verifier or _default_verify
     verify_project = project_verifier or _default_project_verify
+    v2_components = _v2_components()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -502,25 +645,62 @@ def create_app(
             app.state.artifacts = artifacts
             app.state.tasks = {}
             app.state.capacity = asyncio.Semaphore(1)
+            app.state.v2_data_dir = directory
+            with request_scope(directory):
+                await _v2_hooks(v2_components, ("recover_interrupted_runs", "recover_interrupted_analysis"))
             try:
                 yield
             finally:
-                tasks = list(app.state.tasks.values())
-                for task in tasks:
-                    task.cancel()
-                if tasks:
-                    await asyncio.gather(*tasks, return_exceptions=True)
+                try:
+                    with request_scope(directory):
+                        await _v2_hooks(v2_components, ("shutdown_runs", "shutdown_analysis"))
+                finally:
+                    tasks = list(app.state.tasks.values())
+                    for task in tasks:
+                        task.cancel()
+                    if tasks:
+                        await asyncio.gather(*tasks, return_exceptions=True)
 
     app = FastAPI(title="ShipReady", version=__version__, lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
+    app.add_middleware(_V2BoundedJsonMiddleware)
 
     @app.exception_handler(RequestValidationError)
-    async def validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         # Pydantic includes the supplied value by default. Never reflect it.
+        if _is_v2(request.url.path):
+            first = exc.errors()[0] if exc.errors() else {}
+            # Extra field names are user-controlled and may themselves be
+            # sensitive. Only expose the safe schema location for other errors.
+            location = first.get("loc", ())
+            field = None
+            if first.get("type") != "extra_forbidden" and all(
+                    isinstance(part, int) or isinstance(part, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", part)
+                    for part in location):
+                field = _scrub(".".join(str(part) for part in location), 160) or None
+            return _v2_error(request, 422, "VALIDATION_ERROR", "请求字段缺失或格式不正确。", field=field)
         return JSONResponse({"detail": _validation_errors(exc)}, status_code=422)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def local_http_error(request: Request, exc: StarletteHTTPException) -> Response:
+        if not _is_v2(request.url.path):
+            return await http_exception_handler(request, exc)
+        detail = exc.detail
+        if isinstance(detail, dict) and isinstance(detail.get("code"), str) and isinstance(detail.get("detail"), str):
+            code = _scrub(detail["code"], 120)
+            message = _scrub(detail["detail"], 500)
+            field = _scrub(detail["field"], 160) if isinstance(detail.get("field"), str) else None
+        else:
+            code = f"HTTP_{exc.status_code}"
+            message = _scrub(detail, 500) if isinstance(detail, str) else "请求无法完成。"
+            field = None
+        return _v2_error(request, exc.status_code, code, message, field=field, headers=exc.headers)
 
     @app.middleware("http")
     async def local_api(request: Request, call_next: Callable):
+        v2 = _is_v2(request.url.path)
+        if v2:
+            request.state.request_id = uuid4().hex
         if request.url.path.startswith("/api/") and request.method not in {"GET", "HEAD", "OPTIONS"}:
             origin = request.headers.get("origin")
             if origin is not None:
@@ -530,8 +710,16 @@ def create_app(
                 except ValueError:
                     trusted = False
                 if not trusted:
+                    if v2:
+                        return _v2_error(request, 403, "ORIGIN_NOT_ALLOWED", "仅允许本机工作台操作。")
                     return JSONResponse({"detail": "This workbench accepts local browser actions only."}, status_code=403)
-        response = await call_next(request)
+        if v2:
+            directory = getattr(request.app.state, "v2_data_dir", data_dir or Path(os.environ.get("SHIPREADY_DATA_DIR", REPO / "var" / "shipready")))
+            with request_scope(directory, request.state.request_id):
+                response = await call_next(request)
+            response.headers.setdefault("X-Request-ID", request.state.request_id)
+        else:
+            response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         if request.url.path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
@@ -864,6 +1052,16 @@ def create_app(
         return FileResponse(path, media_type=media_type, filename=filename, content_disposition_type=(
             "inline" if media_type.startswith(("image/", "video/")) else "attachment"
         ))
+
+    @app.get("/api/v2/health")
+    async def v2_health() -> dict[str, Any]:
+        names = [component.__name__.rsplit(".", 1)[-1] for component in v2_components]
+        missing = [name for name in V2_MODULES if name not in names]
+        return {"status": "partial" if missing else "ok", "components": names,
+                "missing": missing, "analysis_is_opt_in": True}
+
+    for component in v2_components:
+        app.include_router(component.router, prefix="/api/v2")
 
     @app.get("/{resource:path}", include_in_schema=False)
     async def workbench(resource: str):

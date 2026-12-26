@@ -1,0 +1,1 @@
+根据 features、verified_paths 和 cases 解释已发现直接、间接、观察关联。每个推荐项只引用该功能已有路径与用例。未知不等于无风险；可建议扩大复测，不能声称已执行。输出 {"impacts":[{"feature_id":"ID","path_ids":["ID"],"reason":"...","case_ids":[],"priority":"HIGH"}],"expand_regression":false,"limitations":[]}。priority 只能 HIGH/MEDIUM/LOW。
